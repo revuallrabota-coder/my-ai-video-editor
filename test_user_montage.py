@@ -39,6 +39,20 @@ class MontageTests(unittest.TestCase):
         self.assertEqual(words[1][:2],(.9,1.2))
         self.assertEqual(len(cuts),1)
         self.assertGreaterEqual(cuts[0][1],.8)
+    def test_mixed_rewrite_does_not_block_confirmed_deletion(self):
+        raw=[(.1,.4,"Девочки"),(.5,.8,"просто"),(.9,1.2,"буквально"),(1.3,1.6,"золото"),(1.7,2.,"нет"),(2.1,2.4,"нет"),(2.5,2.8,"покажу"),(2.9,3.2,"вблизи")]
+        warnings=[]
+        words,cuts=review_plain_text(raw,"Девочки настоящее золото покажу вблизи .",4.,warnings=warnings)
+        self.assertEqual(plain_transcript(words),"Девочки настоящее золото покажу вблизи.")
+        self.assertTrue(warnings)
+        self.assertTrue(any(a<=1.7 and b>=2.4 for a,b in cuts))
+        self.assertFalse(any(a<1.2 and b>.5 for a,b in cuts))
+    def test_plain_punctuation_and_yo(self):
+        raw=[(.1,.4,"всё"),(.5,.8,"лишнее"),(.9,1.2,"верно")]
+        words,cuts=review_plain_text(raw,"все верно .",2.)
+        self.assertEqual(plain_transcript(words),"все верно.")
+        self.assertEqual(len(cuts),1)
+
     def test_plain_text_reject_unrelated_message(self):
         with self.assertRaises(ValueError):
             review_plain_text([(0,.4,"цвет")],"привет",1.)
