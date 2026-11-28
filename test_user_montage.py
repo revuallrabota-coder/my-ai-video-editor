@@ -1,7 +1,7 @@
 import sys, types, unittest, tempfile, subprocess
 from pathlib import Path
 from unittest.mock import patch
-from speech_review import review_text_cuts, explicit_phrase_cut, plan_speech_repeats, plain_transcript
+from speech_review import review_plain_text, review_text_cuts, explicit_phrase_cut, plan_speech_repeats, plain_transcript
 from user_broll import plan_inserts, render_inserts
 from telegram_editor import get_speech_keep_ranges, exclude_speech_repeats, Segment, duration_and_audio, base_video
 
@@ -25,6 +25,32 @@ class MontageTests(unittest.TestCase):
     def test_fix_is_not_cut(self):
         w,c=review_text_cuts([(0,.4,"гелак"),(.5,1.,"цвет")],"гель-лак цвет",1.)
         self.assertEqual(c,[])
+    def test_plain_text_single_word_deletion(self):
+        raw=[(.1,.4,"Я"),(.5,.8,"сейчас"),(.9,1.2,"покажу"),(1.3,1.6,"цвет")]
+        words,cuts=review_plain_text(raw,"Я покажу цвет",2.)
+        self.assertEqual(plain_transcript(words),"Я покажу цвет")
+        self.assertEqual(len(cuts),1)
+        self.assertLessEqual(cuts[0][0],.5)
+        self.assertGreaterEqual(cuts[0][1],.8)
+    def test_plain_text_mixed_fix_and_delete(self):
+        raw=[(.1,.4,"покажу"),(.5,.8,"лишнее"),(.9,1.2,"гелак"),(1.3,1.6,"цвет")]
+        words,cuts=review_plain_text(raw,"покажу гель-лак цвет",2.)
+        self.assertEqual(plain_transcript(words),"покажу гель-лак цвет")
+        self.assertEqual(words[1][:2],(.9,1.2))
+        self.assertEqual(len(cuts),1)
+        self.assertGreaterEqual(cuts[0][1],.8)
+    def test_plain_text_reject_unrelated_message(self):
+        with self.assertRaises(ValueError):
+            review_plain_text([(0,.4,"цвет")],"привет",1.)
+    def test_chat_accepts_plain_edited_text(self):
+        import process_uploaded_video as p
+        raw=[(.1,.4,"покажу"),(.5,.8,"лишнее"),(.9,1.2,"цвет")]
+        updates=[{"update_id":10,"message":{"message_id":5,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"покажу цвет"}}]
+        with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
+            words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
+        self.assertEqual(plain_transcript(words),"покажу цвет")
+        self.assertEqual(len(cuts),1)
+
     def test_explicit_cut(self):
         w,c=explicit_phrase_cut([(0,.4,"цвет"),(.5,.8,"нет"),(.9,1.2,"нет"),(3.,3.4,"покажу")],"нет нет")
         self.assertEqual(plain_transcript(w),"цвет покажу")
