@@ -89,5 +89,21 @@ class YandexTest(unittest.TestCase):
             self.assertEqual([p.name for p in clips],["clip_001.mp4","clip_002.mp4"])
             self.assertEqual(dl.call_count,2)
 
+    def test_early_links_during_startup(self):
+        def update(i,text,date):
+            return {"update_id":i,"message":{"from":{"id":123},"chat":{"id":123,"type":"private"},
+                      "message_id":i,"date":date,"text":text}}
+        replies=[{"message_id":99},[update(1,"/cancel",99),update(2,A,101),update(3,"/montage",102)]]
+        def fake_download(link,folder,**kw):
+            target=folder/"clip_001.mp4"
+            target.write_bytes(b"x"*4096)
+            return target
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules,{"telegram_editor":editor}), \
+             patch.object(ys,"call_api",side_effect=replies),patch.object(ys,"send_text"), \
+             patch.object(ys,"fetch_public_video",side_effect=fake_download) as dl:
+            clips=ys.receive_yandex_source("fake",123,Path(tmp),lambda *a:None,created_ms=100000)
+            self.assertEqual(len(clips),1)
+            self.assertEqual(dl.call_count,1)
+
 if __name__=="__main__":
     unittest.main()
