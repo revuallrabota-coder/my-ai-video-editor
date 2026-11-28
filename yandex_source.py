@@ -99,13 +99,13 @@ def fetch_public_video(link,folder,session=None,*,index=1,remaining=MAX_TOTAL_BY
     except requests.RequestException:
         raise ValueError("Сеть Яндекс Диска недоступна или скачивание прервалось.") from None
 
-def receive_yandex_source(token,owner,folder,stage,*,created_ms=None):
+def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_specs=None):
     from telegram_editor import duration_and_audio
     prompt=call_api(token,"sendMessage",{"chat_id":owner,"text":
         "✅ Настройки сохранены. Пришли ссылки на 1–12 видео с Яндекс Диска: "
         "можно все в одном сообщении или по одной. До 1 ГБ на файл, 3 ГБ "
         "и 10 минут суммарно. После всех ссылок напиши /montage, чтобы начать "
-        "нарезку и монтаж в порядке отправки. /cancel — отмена. "
+        "нарезку и монтаж. Для дополнительного видео укажи /insert 2 вблизи | 2.5 | 0 (номер, фраза, секунды показа, начало исходника). /main 2 — продолжение речи. /cancel — отмена. "
         "Отключай общий доступ только после подтверждения скачивания каждого файла. "
         "Жду ссылки 30 минут."})
     min_id=int(prompt["message_id"])
@@ -115,6 +115,7 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None):
     deadline=time.monotonic()+1800
     offset=None
     clips=[]
+    roles={}
     seen=set()
     total=0
     duration=0.0
@@ -134,10 +135,41 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None):
             text=str(msg.get("text","")).strip()
             if text.lower()=="/cancel":
                 raise ValueError("Загрузка через Яндекс Диск отменена.")
+            if insert_specs is not None and text.lower().startswith(("/insert ","/main ")):
+                try:
+                    parts=text.split(maxsplit=2)
+                    index=int(parts[1])
+                    if not 1<=index<=len(clips):raise ValueError("Сначала дождись скачивания видео с этим номером.")
+                    if parts[0].lower()=="/main":
+                        roles[index]=None
+                        send_text(token,owner,f"✅ Видео №{index} — основная речь.")
+                    else:
+                        fields=[x.strip() for x in parts[2].split("|")]
+                        if not fields[0] or len(fields[0])>160 or len(fields)>3:raise ValueError("Укажи точную фразу из речи.")
+                        length=float(fields[1].replace(",", ".")) if len(fields)>1 else 2.5
+                        source_start=float(fields[2].replace(",", ".")) if len(fields)>2 else 0.
+                        if not 0.5<=length<=3 or not 0<=source_start<600:raise ValueError("Показ 0.5–3 сек, начало — в секундах.")
+                        roles[index]=(clips[index-1],fields[0],length,source_start)
+                        send_text(token,owner,f"✅ Видео №{index} — вставка {length:g} сек. на фразе «{fields[0]}».")
+                except (ValueError,IndexError) as exc:
+                    send_text(token,owner,"Формат: /insert 2 вблизи | 2.5 | 0 или /main 2. "+str(exc)[:150])
+                continue
             if text.lower() in ("/montage","готово","начать монтаж"):
                 if not clips:
                     send_text(token,owner,"Сначала пришли хотя бы одну ссылку на видео.")
                     continue
+                if insert_specs is not None:
+                    pending=[i for i in range(2,len(clips)+1) if i not in roles]
+                    if pending:
+                        send_text(token,owner,"Укажи роль видео №"+", ".join(map(str,pending))+". /main 2 — речь; /insert 2 вблизи — короткая вставка. Затем /montage.")
+                        continue
+                    mains=[p for i,p in enumerate(clips,1) if roles.get(i) is None]
+                    if not mains:
+                        send_text(token,owner,"Оставь хотя бы одно основное видео: /main 1.")
+                        continue
+                    insert_specs.extend(roles[i] for i in sorted(roles) if roles[i] is not None)
+                    send_text(token,owner,f"🎬 Основных видео: {len(mains)}, коротких вставок: {len(insert_specs)}.")
+                    return mains
                 send_text(token,owner,f"🎬 Начинаю монтаж {len(clips)} видео в порядке отправки.")
                 return clips
             links=public_links(text)
@@ -177,6 +209,6 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None):
                     f"✅ Видео №{len(clips)} скачано: {target.stat().st_size/1e6:.1f} МБ за {elapsed:.1f} сек. "
                     f"Всего {len(clips)} видео, {duration:.0f} сек. "
                     "Общий доступ к этому файлу можно отключить. "
-                    "Пришли ещё ссылку или напиши /montage.")
+                    ("Для вставки: /insert "+str(len(clips))+" вблизи | 2.5 | 0. Для речи: /main "+str(len(clips))+". Затем /montage." if insert_specs is not None and len(clips)>1 else "Пришли ещё ссылку или напиши /montage."))
                 stage("waiting_telegram",f"Добавлено {len(clips)} видео. Жду ссылки или /montage.")
     raise TimeoutError("Не получено подтверждение /montage за 30 минут. Запусти монтаж заново.")
