@@ -29,24 +29,34 @@ WAIT_SECONDS = 900
 
 
 def call_api(token: str, method: str, data: dict | None = None, *, timeout: int = 40) -> dict:
-    try:
-        response = requests.post(
-            API_ROOT + token + "/" + method,
-            data=data or {},
-            timeout=timeout,
-        )
-        payload = response.json()
-    except (requests.RequestException, ValueError) as err:
-        raise RuntimeError("Не удалось соединиться с Telegram Bot API.") from None
-    if not response.ok or not payload.get("ok"):
-        desc = str(payload.get("description", ""))
-        if "webhook" in desc.lower():
-            raise RuntimeError(
-                "У бота включён webhook. Эта тестовая версия работает "
-                "через getUpdates; отключать действующий webhook автоматически нельзя."
-            )
-        raise RuntimeError("Telegram отклонил запрос " + method + ".")
-    return payload["result"]
+    # Polling is safe to retry with the same offset: do not discard downloaded
+    # sources on one transient transport failure. A repeated sendMessage may
+    # duplicate a notice if the first response was lost, but keeps the job alive.
+    attempts=6 if method in ("getUpdates","sendMessage","getFile") else 1
+    for attempt in range(attempts):
+        retry_after=0
+        try:
+            response=requests.post(API_ROOT+token+"/"+method,data=data or {},timeout=timeout)
+            payload=response.json()
+            if response.ok and payload.get("ok"):
+                return payload["result"]
+            desc=str(payload.get("description",""))
+            if "webhook" in desc.lower():
+                raise RuntimeError("У бота включён webhook. Для getUpdates его нужно отключить вручную.")
+            status=response.status_code
+            if status not in (408,429,500,502,503,504):
+                raise RuntimeError("Telegram отклонил запрос "+method+" (HTTP "+str(status)+").")
+            retry_after=payload.get("parameters",{}).get("retry_after",0)
+            reason="HTTP "+str(status)
+        except (requests.RequestException,ValueError):
+            reason="временный сетевой сбой"
+        if attempt+1==attempts:
+            raise RuntimeError("Не удалось соединиться с Telegram Bot API после повторных попыток ("+method+").")
+        try:delay=min(60.,max(float(retry_after or 0),2**attempt))
+        except (TypeError,ValueError):delay=2**attempt
+        LOG.warning("Telegram %s: %s; повтор %d/%d через %.0f с.",method,reason,attempt+2,attempts,delay)
+        time.sleep(delay)
+
 
 
 def send_text(token: str, chat_id: int, text: str) -> None:
