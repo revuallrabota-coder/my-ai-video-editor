@@ -209,6 +209,6 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
                     f"✅ Видео №{len(clips)} скачано: {target.stat().st_size/1e6:.1f} МБ за {elapsed:.1f} сек. "
                     f"Всего {len(clips)} видео, {duration:.0f} сек. "
                     "Общий доступ к этому файлу можно отключить. "
-                    ("Для вставки: /insert "+str(len(clips))+" вблизи | 2.5 | 0. Для речи: /main "+str(len(clips))+". Затем /montage." if insert_specs is not None and len(clips)>1 else "Пришли ещё ссылку или напиши /montage."))
+                    + ("Для вставки: /insert "+str(len(clips))+" вблизи | 2.5 | 0. Для речи: /main "+str(len(clips))+". Затем /montage." if insert_specs is not None and len(clips)>1 else "Пришли ещё ссылку или напиши /montage."))
                 stage("waiting_telegram",f"Добавлено {len(clips)} видео. Жду ссылки или /montage.")
     raise TimeoutError("Не получено подтверждение /montage за 30 минут. Запусти монтаж заново.")
