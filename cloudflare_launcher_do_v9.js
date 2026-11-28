@@ -603,7 +603,7 @@ async function internalRoute(request,env,path) {
     return response({id,size:meta.size,parts:meta.parts,
       original_name:meta.original_name,files:meta.files,assets:meta.assets||[],
       asset_size:meta.asset_size||0,storage:meta.storage||"kv",
-      settings:meta.settings,chunk_size:CHUNK,transport:meta.transport??"cloudflare"});
+      settings:meta.settings,chunk_size:CHUNK,created:meta.created,transport:meta.transport??"cloudflare"});
   }
   const chunk=operation.match(/^chunk\/(\d+)$/);
   if (request.method==="GET" && chunk) {
@@ -744,7 +744,20 @@ async function startTelegramProject(request,env){
     await env.UPLOADS.delete(key(id,"meta"));
     throw err;
   }
-  return response({upload_id:id,started:true,transport,
+  let chatNotified=false;
+  if(transport==="yandex"){
+    try{
+      const notification=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/sendMessage",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({chat_id:env.OWNER_TELEGRAM_ID,
+          text:"✅ Задание принято. Можешь сразу прислать ссылки на видео с Яндекс Диска, по одной или списком. После всех ссылок напиши /montage. Сервер готовится и обработает сообщения после запуска. Не создавай повторное задание.",
+          link_preview_options:{is_disabled:true}}),
+        signal:AbortSignal.timeout(8000)
+      });
+      chatNotified=notification.ok && (await notification.json()).ok===true;
+    }catch{/* Job already queued; never falsely report launch failure. */}
+  }
+  return response({upload_id:id,started:true,transport,chat_notified:chatNotified,
     style_contract_version:CONTRACT},202);
 }
 async function publicRoute(request,env,path) {
