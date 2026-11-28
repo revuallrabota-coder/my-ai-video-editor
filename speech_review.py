@@ -170,8 +170,8 @@ def plan_speech_repeats(words: Sequence[Word]) -> tuple[list[Word], list[tuple[f
         if keys[k]!="нет":k+=1;continue
         end=k+1
         while end<n and keys[end]=="нет":end+=1
-        if (end-k>=3 and end<n and re.search(r"[.!?…]$",original[end-1][2].strip())
-                and (k==0 or re.search(r"[.!?…]$",original[k-1][2].strip()))):
+        if (end-k>=2 and (k==0 or re.search(r"[.!?…]$",original[k-1][2].strip()) or original[k][0]-original[k-1][1]>=.45)
+                and (end==n or original[end][0]-original[end-1][1]>=.6 or (end-k>=3 and re.search(r"[.!?…]$",original[end-1][2].strip())))):
             cut=_speech_cut(original,k,end)
             if cut:
                 cuts.append(cut);removed.update(range(k,end))
@@ -230,6 +230,38 @@ def align_corrected_words(
             start = max(0.0, left+j*step)
             output.append((start, max(start+0.04, left+(j+1)*step), new_words[j1+j]))
     return output
+
+
+def review_text_cuts(original: Sequence[Word], corrected: str, duration: float):
+    """User deletions are edit decisions, not just subtitle changes.
+    Word corrections retain the original speech. Ambiguous shorter replacement
+    blocks need a separate explicit deletion rather than guessing which audio.
+    """
+    aligned=align_corrected_words(original,corrected,duration)
+    a=[_normal(w[2]) for w in original]
+    b=[_normal(w) for w in corrected.split()]
+    cuts=[]
+    for tag,i,j,k,l in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+        if tag=="replace" and j-i>l-k:
+            raise ValueError("В одном месте одновременно изменены и удалены слова. Сначала отправь /cut точная фраза, затем исправь написание через /fix.")
+        if tag=="delete":
+            cut=_speech_cut(original,i,j)
+            if cut is None:
+                raise ValueError("Таймкоды удалённой фразы пересекаются с соседними словами. Уточни фразу.")
+            cuts.append(cut)
+    return aligned,cuts
+
+
+def explicit_phrase_cut(words: Sequence[Word], phrase: str):
+    keys=[_normal(w[2]) for w in words]
+    target=[_normal(w) for w in phrase.split() if _normal(w)]
+    if not target:raise ValueError("После /cut напиши точную фразу.")
+    hits=[i for i in range(len(keys)-len(target)+1) if keys[i:i+len(target)]==target]
+    if len(hits)!=1:raise ValueError("Фраза не найдена или встречается несколько раз. Укажи более длинную уникальную фразу.")
+    i=hits[0]; j=i+len(target)
+    cut=_speech_cut(words,i,j)
+    if not cut or j-i==len(words):raise ValueError("Не могу безопасно вырезать эту фразу.")
+    return list(words[:i])+list(words[j:]),cut
 
 
 def apply_word_fixes(
