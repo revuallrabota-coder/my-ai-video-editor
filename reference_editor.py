@@ -345,6 +345,7 @@ def montage_by_reference(
     talk_scene: str = "off",
     guide_effect: str = "off",
     repeat_cuts: tuple[tuple[float,float], ...] = (),
+    user_inserts=(),
 ) -> dict:
     """Монтаж с точной синхронизацией речи, динамичным кадром и титрами."""
     from reels_effects import apply_effects, validate_effects
@@ -393,6 +394,10 @@ def montage_by_reference(
         # Добавляем небольшую задержку самих титров: надписи не обгоняют
         # голос. Скорость исходного видео и речи остаётся равной 1.0.
         joined_duration, _ = duration_and_audio(joined)
+        user_count,user_missing=0,[]
+        if user_inserts:
+            from user_broll import render_inserts
+            joined,user_count,user_missing=render_inserts(joined,folder/"user_cutaways.mp4",user_inserts,words,quality)
         words = shift_word_timestamps(words, subtitle_delay, joined_duration)
         subject_side = choose_text_side(joined) if talk_scene == "off" and subject_layout == "beside" else "center"
         # Render title timings from the joined timeline, then burn those
@@ -478,6 +483,7 @@ def montage_by_reference(
         "talk_scene": talk_scene,
         "filter_applied": filter_style,
         **effect_stats,
+        "user_insert_count":user_count,"user_insert_missing":user_missing,
         "reference_scene_changes": profile.scene_changes,
         "reference_pace_seconds": profile.seconds_per_change,
         "reference_dynamics": profile.dynamics,
