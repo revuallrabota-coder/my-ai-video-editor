@@ -232,24 +232,85 @@ def align_corrected_words(
     return output
 
 
+def _shorter_replacement(original_keys, corrected_keys):
+    """Find a uniquely plausible monotonic match for a mixed correction/deletion."""
+    n,m=len(original_keys),len(corrected_keys)
+    if n>80 or m>80:return None
+    # Keep the best two distinct assignments to detect ambiguous alignments.
+    paths={0:[(0.,())]}
+    for key in corrected_keys:
+        next_paths={}
+        for end,choices in paths.items():
+            for score,indices in choices:
+                for i in range(end,n):
+                    ratio=difflib.SequenceMatcher(None,original_keys[i],key,autojunk=False).ratio()
+                    if ratio<.55:continue
+                    bucket=next_paths.setdefault(i+1,[])
+                    bucket.append((score+ratio,indices+(i,)))
+                    bucket.sort(reverse=True)
+                    del bucket[2:]
+        paths=next_paths
+        if not paths:return None
+    choices=sorted((x for group in paths.values() for x in group),reverse=True)
+    if not choices or (len(choices)>1 and choices[0][0]-choices[1][0]<.08):
+        return None
+    return choices[0][1]
+
+
 def review_text_cuts(original: Sequence[Word], corrected: str, duration: float):
-    """User deletions are edit decisions, not just subtitle changes.
-    Word corrections retain the original speech. Ambiguous shorter replacement
-    blocks need a separate explicit deletion rather than guessing which audio.
-    """
+    """Make explicit text deletions physical edit decisions; preserve spelling fixes."""
     aligned=align_corrected_words(original,corrected,duration)
     a=[_normal(w[2]) for w in original]
-    b=[_normal(w) for w in corrected.split()]
+    new_words=corrected.split()
+    b=[_normal(w) for w in new_words]
     cuts=[]
+    output=[]
+    def append_cut(i,j):
+        cut=_speech_cut(original,i,j)
+        if cut is None:
+            raise ValueError("Таймкоды удалённой фразы пересекаются с соседними словами. Проверь текст и отправь ещё раз.")
+        # Never extend a part's edit outside its known speech boundaries.
+        cuts.append((max(original[0][0],cut[0]),min(original[-1][1],cut[1])))
+    cursor=0
     for tag,i,j,k,l in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
-        if tag=="replace" and j-i>l-k:
-            raise ValueError("В одном месте одновременно изменены и удалены слова. Сначала отправь /cut точная фраза, затем исправь написание через /fix.")
+        count=l-k
         if tag=="delete":
-            cut=_speech_cut(original,i,j)
-            if cut is None:
-                raise ValueError("Таймкоды удалённой фразы пересекаются с соседними словами. Уточни фразу.")
-            cuts.append(cut)
-    return aligned,cuts
+            append_cut(i,j)
+            continue
+        if tag=="replace" and j-i>count:
+            match=_shorter_replacement(a[i:j],b[k:l])
+            if match is None:
+                raise ValueError("В одном месте неясно, какие слова исправлены, а какие удалены. Пришли тот же текст, сохранив написание оставшихся слов в этом месте.")
+            keep={i+x for x in match}
+            p=i
+            while p<j:
+                if p in keep:p+=1;continue
+                q=p+1
+                while q<j and q not in keep:q+=1
+                append_cut(p,q);p=q
+            output.extend((original[i+x][0],original[i+x][1],new_words[k+t]) for t,x in enumerate(match))
+        else:
+            output.extend(aligned[cursor:cursor+count])
+        cursor+=count
+    return output,cuts
+
+
+def review_plain_text(original: Sequence[Word], corrected: str, duration: float):
+    """Reject unrelated chat messages instead of interpreting them as edits."""
+    corrected=corrected.strip()
+    a=[_normal(w[2]) for w in original]
+    b=[_normal(w) for w in corrected.split()]
+    if not b or not any(b):
+        raise ValueError("В тексте должно остаться хотя бы одно слово речи.")
+    # At least one recognizable word or close spelling match. Don't start
+    # rendering on an unrelated message, URL, or accidental chat reply.
+    exact=set(a)&set(b)
+    if not exact and not any(
+        difflib.SequenceMatcher(None,x,y,autojunk=False).ratio()>=.72
+        for x in a[:200] for y in b[:40] if x and y
+    ):
+        raise ValueError("Не похоже на исправленный текст речи. Скопируй текст, удали лишнее и отправь оставшийся текст.")
+    return review_text_cuts(original,corrected,duration)
 
 
 def explicit_phrase_cut(words: Sequence[Word], phrase: str):
