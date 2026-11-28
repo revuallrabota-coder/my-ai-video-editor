@@ -1,0 +1,27 @@
+name: "Confirmed speech and real cutaway checks"
+on:
+  push:
+    paths:
+      - speech_review.py
+      - telegram_editor.py
+      - reference_editor.py
+      - user_broll.py
+      - process_uploaded_video.py
+      - test_user_montage.py
+      - .github/workflows/user-montage-checks.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile yandex_source.py speech_review.py telegram_editor.py reference_editor.py process_uploaded_video.py user_broll.py
+      - run: python test_user_montage.py
+      - run: python test_speech_review.py
