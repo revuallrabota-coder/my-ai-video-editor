@@ -1,0 +1,53 @@
+"""Place explicitly described source clips over confirmed speech, never concatenate them."""
+import re
+from pathlib import Path
+from speech_review import _retake_key
+
+def plan_inserts(specs,words,duration):
+    keys=[_retake_key(w[2]) for w in words]
+    slots=[]
+    missing=[]
+    for spec in specs:
+        path,phrase,length,source_start=spec
+        anchor=[_retake_key(w) for w in phrase.split() if _retake_key(w)]
+        matches=[i for i in range(len(keys)-len(anchor)+1) if anchor and keys[i:i+len(anchor)]==anchor]
+        if not matches:
+            missing.append(phrase);continue
+        t=max(0.,float(words[matches[0]][0]))
+        # Multiple clips on the same anchor play in sequence, not over each other.
+        for a,b,*_ in sorted(slots):
+            if t<b and t+length>a:t=b
+        end=min(float(duration),t+length)
+        if end-t<.5:
+            missing.append(phrase);continue
+        slots.append((t,end,Path(path),source_start,phrase))
+    return sorted(slots),missing
+
+def render_inserts(base,output,specs,words,quality):
+    from telegram_editor import duration_and_audio,execute
+    from export_profiles import get_export_profile
+    duration,_=duration_and_audio(base)
+    slots,missing=plan_inserts(specs,words,duration)
+    if not slots:return base,0,missing
+    p=get_export_profile(quality)
+    args=["ffmpeg","-hide_banner","-loglevel","error","-y","-threads","2","-i",str(base)]
+    filters=["[0:v]setpts=PTS-STARTPTS[v0]"]
+    rendered=0
+    for start,end,path,source_start,phrase in slots:
+        source_duration,_=duration_and_audio(path)
+        length=min(end-start,source_duration-source_start)
+        if length<.5:
+            missing.append(phrase);continue
+        rendered+=1
+        i=rendered
+        args+=["-ss",f"{source_start:.3f}","-t",f"{length:.3f}","-threads","2","-i",str(path)]
+        # Full-frame silent cutaway; preserve the main audio and timeline.
+        filters.append(f"[{i}:v]setpts=PTS-STARTPTS,fps=30,scale={p.dimensions}:force_original_aspect_ratio=increase,crop={p.dimensions},setsar=1,format=yuv420p,setpts=PTS+{start:.3f}/TB[b{i}]")
+        filters.append(f"[v{i-1}][b{i}]overlay=0:0:eof_action=pass:repeatlast=0:enable='gte(t,{start:.3f})*lt(t,{start+length:.3f})'[v{i}]")
+    if not rendered:return base,0,missing
+    args+=["-filter_complex_threads","1","-filter_complex",";".join(filters),
+           "-map",f"[v{rendered}]","-map","0:a?","-c:a","copy","-c:v","libx264",
+           "-preset","veryfast","-crf","15","-threads","2","-pix_fmt","yuv420p",
+           "-movflags","+faststart",str(output)]
+    execute(args)
+    return output,rendered,missing
