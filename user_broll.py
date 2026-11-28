@@ -9,8 +9,18 @@ def plan_inserts(specs,words,duration):
     missing=[]
     for spec in specs:
         path,phrase,length,source_start=spec
-        anchor=[_retake_key(w) for w in phrase.split() if _retake_key(w)]
-        matches=[i for i in range(len(keys)-len(anchor)+1) if anchor and keys[i:i+len(anchor)]==anchor]
+        if phrase.lower()=="авто":
+            # Prefer a spoken invitation to show details. Never place an
+            # unidentified source clip at an arbitrary point in the speech.
+            priority=("вблизи","крупным планом","покажу","посмотрите","цвета","оттенки","кисточка","консистенция")
+            matches=[]
+            for candidate in priority:
+                anchor=[_retake_key(w) for w in candidate.split()]
+                matches=[i for i in range(len(keys)-len(anchor)+1) if keys[i:i+len(anchor)]==anchor]
+                if matches:break
+        else:
+            anchor=[_retake_key(w) for w in phrase.split() if _retake_key(w)]
+            matches=[i for i in range(len(keys)-len(anchor)+1) if anchor and keys[i:i+len(anchor)]==anchor]
         if not matches:
             missing.append(phrase);continue
         t=max(0.,float(words[matches[0]][0]))
