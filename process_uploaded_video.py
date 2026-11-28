@@ -559,7 +559,7 @@ def main() -> None:
                 talk_scene=str(config.get("talk_scene","off")),
                 animation_style=str(config.get("animation_style","float")),
                 subtitle_sfx=str(config.get("subtitle_sfx","soft")),
-                pause_removal=str(config.get("pause_removal","tight")),
+                pause_removal=("tight" if config.get("pause_removal")=="off" and mode in ("my_style","auto","reference") else str(config.get("pause_removal","tight"))),
                 top_title=str(config.get("top_title","")),
                 top_title_mode=str(config.get("top_title_mode","auto")),
                 # Small emoji never enable oversized themed cards.
@@ -626,6 +626,7 @@ def main() -> None:
                 send_text(token,owner,"⚠️ Не нашла подтверждённую фразу или подходящий отрезок для вставок: "+", ".join(stats["user_insert_missing"])[:350])
             effect_report = (
                 "\n✂️ Удалено повторных дублей: " + str(len(repeat_cuts))
+                + "\n⏱ Длительность основной речи до/после: " + str(stats.get("before","?")) + " / " + str(stats.get("after","?")) + " сек."
                 + "\n🎞 Вставки из твоих видео: " + str(stats.get("user_insert_count",0))
                 + "\n✨ Эмодзи: " + str(stats.get("emoji_count", 0))
                 + " · 🔊 акценты: " + str(stats.get("sfx_count", 0))
