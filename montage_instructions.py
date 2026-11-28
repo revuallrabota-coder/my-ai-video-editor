@@ -15,7 +15,7 @@ def clip_number(text):
 
 def visual_label(text):
     s=normalize(text)
-    if re.search(r"открыва|откручива|достаю кист|отвинчива|вынимаю кист",s):
+    if re.search(r"открыва|открыти|откручива|откручивани|достаю кист|отвинчива|вынимаю кист",s):
         return "open_bottle"
     if re.search(r"нанош|прокраш|крашу|покрываю|под кутикул",s):
         return "apply_polish"
