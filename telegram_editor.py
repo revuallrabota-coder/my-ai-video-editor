@@ -214,16 +214,13 @@ def get_speech_keep_ranges(
     kept=[]
     cursor=0.0
     for left,right in removals:
-        if left>cursor+0.12:
+        if left>cursor:
             kept.append(Segment(cursor,left))
         cursor=max(cursor,right)
-    if duration>cursor+0.12:
+    if duration>cursor:
         kept.append(Segment(cursor,duration))
     if not kept:
-        return [Segment(0.0,duration)]
-    saved=sum(x.end-x.start for x in kept)
-    if saved<duration*.28 or len(kept)>85:
-        return [Segment(0.0,duration)]
+        raise ValueError("Не осталось подтверждённой речи для монтажа.")
     return kept
 
 
