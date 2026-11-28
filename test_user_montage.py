@@ -6,6 +6,27 @@ from user_broll import plan_inserts, render_inserts
 from telegram_editor import get_speech_keep_ranges, exclude_speech_repeats, Segment, duration_and_audio, base_video
 
 class MontageTests(unittest.TestCase):
+    def test_voice_cleanup_reduces_noise_relative_to_signal(self):
+        import numpy as np
+        from telegram_editor import audio_filterchain
+        sr=48000
+        t=np.arange(sr*6)/sr
+        noise=np.random.default_rng(42).normal(0,.012,t.shape)+.025*np.sin(2*np.pi*50*t)
+        speech=(.11*np.sin(2*np.pi*440*t)+.04*np.sin(2*np.pi*1800*t))*((t>=2)&(t<4))
+        raw=(noise+speech).astype("<f4")
+        def ratio(x):
+            rms=lambda a,b:np.sqrt(np.mean(x[int(a*sr):int(b*sr)]**2))
+            return 20*np.log10(rms(2.5,3.5)/rms(.8,1.8))
+        for profile in ("balanced","strong"):
+            out=subprocess.run(["ffmpeg","-v","error","-f","f32le","-ar",str(sr),"-ac","1","-i","pipe:0",
+                "-af",audio_filterchain(profile),"-f","f32le","-ar",str(sr),"-ac","1","pipe:1"],
+                input=raw.tobytes(),capture_output=True,check=True)
+            cleaned=np.frombuffer(out.stdout,dtype="<f4")
+            self.assertLess(abs(len(cleaned)-len(raw)),sr*.05)
+            self.assertGreater(ratio(cleaned),ratio(raw)+1)
+            self.assertLessEqual(np.max(np.abs(cleaned)),.86)
+        self.assertEqual(audio_filterchain("off"),"")
+
     def test_confirmed_deletion_and_pause(self):
         raw=[(.1,.4,"покажу"),(.5,.8,"нет"),(.9,1.1,"нет"),(11.,11.4,"цвет")]
         words,cuts=review_text_cuts(raw,"покажу цвет",14.)
