@@ -269,17 +269,23 @@ def audio_filterchain(profile: str) -> str:
         return ""
     if profile == "balanced":
         return (
-            "highpass=f=85,lowpass=f=13500,"
-            "afftdn=nr=12:nf=-38:tn=1,"
-            "acompressor=threshold=0.1:ratio=2:attack=15:release=180:makeup=1,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11"
+            "aresample=48000,highpass=f=85,lowpass=f=14500,"
+            "afftdn=nr=18:nf=-40:tn=1:ad=0.8,"
+            "equalizer=f=220:t=q:w=0.9:g=-2,"
+            "equalizer=f=3200:t=q:w=0.9:g=2.5,"
+            "acompressor=threshold=0.09:ratio=2.2:attack=12:release=150:makeup=1,"
+            "loudnorm=I=-16:TP=-2:LRA=7,aresample=48000,"
+            "alimiter=limit=0.85:level=0:latency=1"
         )
     if profile == "strong":
         return (
-            "highpass=f=95,lowpass=f=12000,"
-            "afftdn=nr=20:nf=-35:tn=1,"
-            "acompressor=threshold=0.08:ratio=2.6:attack=12:release=210:makeup=1,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11"
+            "aresample=48000,highpass=f=100,lowpass=f=12500,"
+            "afftdn=nr=26:nf=-37:tn=1:ad=0.85,"
+            "equalizer=f=250:t=q:w=0.9:g=-3,"
+            "equalizer=f=3200:t=q:w=0.9:g=3,"
+            "acompressor=threshold=0.075:ratio=2.8:attack=10:release=160:makeup=1,"
+            "loudnorm=I=-16:TP=-2:LRA=7,aresample=48000,"
+            "alimiter=limit=0.85:level=0:latency=1"
         )
     raise ValueError("Неизвестный режим улучшения звука.")
 
