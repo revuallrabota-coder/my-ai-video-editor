@@ -85,6 +85,7 @@ const env={UPLOADS:kv,VIDEO_SHARDS:binding,
   TELEGRAM_BOT_TOKEN:token,OWNER_TELEGRAM_ID:String(owner),
   GITHUB_PAT:"FAKE_GITHUB_TEST"};
 globalThis.fetch=async endpoint=>{
+  if(String(endpoint).startsWith("https://api.telegram.org/"))return Response.json({ok:true,result:{message_id:10}});
   assert.match(String(endpoint),/api.github.com\/repos\//);
   githubDispatches++;
   return new Response(null,{status:204});
@@ -264,9 +265,11 @@ assert.equal(health.yandex_link_project,true);
 const yandex=await send("/telegram/start","POST",{transport:"yandex",settings:{mode:"my_style",font_profile:"bold",insert_style:"burgundy"}});
 assert.equal(yandex.status,202,JSON.stringify(yandex.data));
 assert.equal(yandex.data.transport,"yandex");
+assert.equal(yandex.data.chat_notified,true);
 const yandexManifest=await send("/internal/upload/"+yandex.data.upload_id+"/manifest","GET",null,true);
 assert.equal(yandexManifest.data.transport,"yandex");
 assert.equal(yandexManifest.data.settings.font_profile,"bold");
 assert.equal(yandexManifest.data.parts,0);
+assert.ok(Number.isFinite(yandexManifest.data.created));
 assert.equal((await send("/internal/upload/"+yandex.data.upload_id+"/release","DELETE",undefined,true)).status,200);
 console.log("✓ Yandex link project preserves selected settings without uploading media to Cloudflare");
