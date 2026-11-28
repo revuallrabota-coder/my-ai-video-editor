@@ -637,6 +637,7 @@ def edit_video(
     talk_scene: str = "off",
     guide_effect: str = "off",
     repeat_cuts: Sequence[tuple[float,float]] = (),
+    user_inserts=(),
 ) -> dict:
     from reels_effects import apply_effects, validate_effects
     from speech_review import map_words_to_ranges, shift_word_timestamps
@@ -651,7 +652,7 @@ def edit_video(
               else get_speech_keep_ranges(words_override,duration,pause_removal)
               if words_override is not None
               else get_keep_ranges(original,duration,has_audio))
-    if mode != "captions" and repeat_cuts:
+    if repeat_cuts:
         ranges=exclude_speech_repeats(ranges,repeat_cuts)
     with tempfile.TemporaryDirectory(prefix="editor_") as directory:
         folder=Path(directory)
@@ -668,6 +669,10 @@ def edit_video(
             (transcribe_words(work) if has_audio and mode != "cuts" else [])
         )
         work_duration, _ = duration_and_audio(work)
+        user_count,user_missing=0,[]
+        if user_inserts:
+            from user_broll import render_inserts
+            work,user_count,user_missing=render_inserts(work,folder/"user_cutaways.mp4",user_inserts,words,quality)
         words = shift_word_timestamps(words, subtitle_delay, work_duration)
         video_for_titles = work
         if talk_scene != "off":
@@ -728,6 +733,7 @@ def edit_video(
             insert_source=(work if talk_scene!="off" else None),
         )
     return {
+        "user_insert_count":user_count,"user_insert_missing":user_missing,
         "before": round(duration, 1),
         "after": round(sum(s.end-s.start for s in ranges) / speed, 1),
         "subtitle_events": subtitle_events,
