@@ -111,7 +111,7 @@
       <div class="logo">🎬</div>
       <div><h1>Мой AI Монтажёр</h1><div class="tiny">Твои видео. Твой стиль.</div></div>
     </div>
-    <span class="tiny">Reels Studio · 28.11-R11</span>
+    <span class="tiny">Reels Studio · 28.11-R12</span>
   </div>
   <section id="projectStatusCard" class="card" style="margin-bottom:16px" hidden aria-label="Статус последнего монтажа">
     <h3 style="margin-top:0">📍 Статус последнего монтажа</h3>
@@ -426,10 +426,10 @@
       <button class="btn primary" id="sendViaYandex" type="button" style="width:100%;margin-top:12px">☁️ Отправить через Яндекс Диск</button>
       <p class="mini" id="telegramDirectStatus" role="status" aria-live="polite">Нажми кнопку, чтобы сохранить настройки. Окно останется открытым.</p>
       <div id="yandexNextSteps" hidden style="margin-top:12px">
-        <p class="note"><strong>1.</strong> Открой Яндекс Диск и загрузи нужные видео. <strong>2.</strong> Скопируй ссылки на отдельные видео. <strong>3.</strong> Вернись в чат бота. Пришли все ссылки после сообщения «Настройки сохранены», затем напиши /montage.</p>
+        <p class="note"><strong>1.</strong> Открой Яндекс Диск и загрузи нужные видео. <strong>2.</strong> Скопируй ссылки на отдельные видео. <strong>3.</strong> Вернись в чат бота. Пришли все ссылки в чат и напиши /montage. Сервер может ещё запускаться.</p>
         <button class="btn secondary" id="openYandexDisk" type="button" style="width:100%;margin-top:6px">Открыть Яндекс Диск ↗</button>
         <button class="btn secondary" id="returnToBotChat" type="button" style="width:100%;margin-top:8px">Вернуться в чат бота</button>
-        <p class="mini">Если бот ещё не написал, сервер готовится. Не запускай второе задание. После подтверждения скачивания каждого файла отключи его общий доступ на Диске.</p>
+        <p class="mini">Если бот ещё не написал, проверь статус задания. Не запускай повторно. После подтверждения скачивания каждого файла отключи его общий доступ на Диске.</p>
       </div>
       <progress id="upload50Progress" max="100" value="0" style="width:100%" hidden></progress>
       <p class="mini" id="upload50Status" role="status" aria-live="polite"></p>
@@ -1568,7 +1568,7 @@
       if(!response.ok||!data.started||!data.upload_id)throw new Error(data.error||'Сервер не подтвердил запуск.');
       try{localStorage.setItem('personalEditorLastUpload',JSON.stringify({id:data.upload_id,url:url,transport:transport,settings:JSON.stringify(settings),created:Date.now()}))}catch(ignore){}
       if(transport==='yandex'){
-        revealYandexSteps('✅ Настройки сохранены, задание запущено. Теперь открой Яндекс Диск или перейди в чат бота. Сервер может ещё готовиться.');
+        revealYandexSteps(data.chat_notified?'✅ Задание принято. Бот отправил подтверждение в чат. Можно прислать ссылки.':'✅ Задание запущено. Подтверждение в чате пока не получено. Сервер готовится.');
         refreshProjectStatus();
         return;
       }
