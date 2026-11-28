@@ -267,13 +267,15 @@ def wait_for_transcript_review(
     send_text(
         token,chat_id,
         "📝 Черновик субтитров для видео:\n\n"
-        + transcript[:3500]
+        + transcript[:2500]
         + "\n\n⏱ Сдвиг титров: +"+str(round(delay,2))+" сек.\n"
         "Ответь /ok или /fix ошибка=правильно, /text ПОЛНЫЙ ТЕКСТ.\n"
         "Удалённые из /text фразы вырезаются из видео и звука. /cut точная фраза — вырезать фразу. После /cut подтверди /ok.\n"
         "Если надписи выходят рано, перед /ok отправь /sync 0.5 "
         "(можно до 1.5 сек)."
     )
+    for start in range(2500,len(transcript),3500):
+        send_text(token,chat_id,"📝 Продолжение расшифровки:\n"+transcript[start:start+3500])
     deadline = time.monotonic() + 900
     while time.monotonic() < deadline:
         args={"limit":20,"timeout":15,"allowed_updates":'["message"]'}
@@ -316,7 +318,7 @@ def wait_for_transcript_review(
                     return corrected,delay,manual_cuts+cuts
                 except ValueError as exc:send_text(token,chat_id,str(exc));continue
             if lower:
-                send_text(token,chat_id,"Ожидаю /ok, /fix, /text или /sync 0.4.")
+                send_text(token,chat_id,"Ожидаю /ok, /cut фраза, /fix, /text или /sync 0.4.")
     raise TimeoutError("Не получено подтверждение субтитров за 15 минут.")
 
 
