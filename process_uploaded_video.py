@@ -256,71 +256,96 @@ def wait_for_transcript_review(
     duration: float,
     delay: float,
 ) -> tuple[list[tuple[float,float,str]],float,list[tuple[float,float]]]:
-    from speech_review import review_text_cuts,explicit_phrase_cut
+    from speech_review import review_text_cuts,explicit_phrase_cut,review_plain_text
     manual_cuts=[]
-    transcript = plain_transcript(raw_words)
-    if not transcript:
+    if not plain_transcript(raw_words):
         raise ValueError("Не удалось распознать речь. Попробуй другой исходник.")
-    # Clear stale update offset before requesting a NEW confirmation.
-    recent = call_api(token, "getUpdates", {"offset":-1, "limit":1,"timeout":0})
-    offset = recent[-1]["update_id"]+1 if recent else None
-    send_text(
-        token,chat_id,
-        "📝 Черновик субтитров для видео:\n\n"
-        + transcript[:2500]
-        + "\n\n⏱ Сдвиг титров: +"+str(round(delay,2))+" сек.\n"
-        "Ответь /ok или /fix ошибка=правильно, /text ПОЛНЫЙ ТЕКСТ.\n"
-        "Удалённые из /text фразы вырезаются из видео и звука. /cut точная фраза — вырезать фразу. После /cut подтверди /ok.\n"
-        "Если надписи выходят рано, перед /ok отправь /sync 0.5 "
-        "(можно до 1.5 сек)."
-    )
-    for start in range(2500,len(transcript),3500):
-        send_text(token,chat_id,"📝 Продолжение расшифровки:\n"+transcript[start:start+3500])
-    deadline = time.monotonic() + 900
-    while time.monotonic() < deadline:
+    recent=call_api(token,"getUpdates",{"offset":-1,"limit":1,"timeout":0})
+    offset=recent[-1]["update_id"]+1 if recent else None
+    # Keep the transcript separate from instructions so it can be copied
+    # directly. Telegram messages are limited to 4096 characters.
+    parts=[]
+    current=[]
+    length=0
+    for w in raw_words:
+        n=len(w[2].strip())+1
+        if current and length+n>3400:
+            parts.append(current);current=[];length=0
+        current.append(w);length+=n
+    if current:parts.append(current)
+    multiple=len(parts)>1
+    send_text(token,chat_id,
+        "📝 Проверь текст речи. Скопируй его, удали лишние слова или фразы, исправь ошибки и отправь обратно обычным сообщением. "
+        "Удалённая речь исчезнет из видео и звука, не только из субтитров. Команды не нужны. "
+        +("Текст длинный: ответь на конкретную часть её исправленным текстом. Когда всё проверишь, напиши «Готово». "
+           "Неисправленные части останутся без изменений." if multiple else
+          "Если всё верно, просто напиши «Готово». Отправленный исправленный текст сразу запускает монтаж."))
+    part_ids={}
+    edited={}
+    for i,part in enumerate(parts):
+        if multiple:send_text(token,chat_id,f"Часть {i+1} из {len(parts)}")
+        message=call_api(token,"sendMessage",{"chat_id":chat_id,"text":plain_transcript(part)})
+        part_ids[int(message["message_id"])]=i
+    min_id=min(part_ids)
+    deadline=time.monotonic()+900
+    while time.monotonic()<deadline:
         args={"limit":20,"timeout":15,"allowed_updates":'["message"]'}
-        if offset is not None:
-            args["offset"]=offset
-        updates=call_api(token,"getUpdates",args,timeout=35)
-        for update in updates:
+        if offset is not None:args["offset"]=offset
+        for update in call_api(token,"getUpdates",args,timeout=35):
             offset=update["update_id"]+1
             message=update.get("message",{})
-            if message.get("from",{}).get("id")!=chat_id or \
-                    message.get("chat",{}).get("type")!="private":
+            if (message.get("from",{}).get("id")!=chat_id or
+                message.get("chat",{}).get("type")!="private" or
+                message.get("chat",{}).get("id")!=chat_id or
+                message.get("message_id",0)<=min_id):
                 continue
             text=str(message.get("text","")).strip()
             lower=text.lower()
+            if not text:continue
+            if lower=="/cancel":raise ValueError("Монтаж отменён.")
+            if lower in ("/ok","готово","всё верно","все верно"):
+                if multiple:
+                    merged=[];cuts=[]
+                    for i,part in enumerate(parts):
+                        w,c=edited.get(i,(part,[]))
+                        merged.extend(w);cuts.extend(c)
+                    return merged,delay,cuts
+                return raw_words,delay,manual_cuts
             if lower.startswith("/sync "):
                 try:
                     new_delay=float(text.split(maxsplit=1)[1].replace(",","."))
-                    if not -0.5 <= new_delay <= 1.5:
-                        raise ValueError()
+                    if not -.5<=new_delay<=1.5:raise ValueError()
                     delay=new_delay
                     send_text(token,chat_id,"⏱ Смещение титров: "+str(round(delay,2))+" сек.")
-                except ValueError:
-                    send_text(token,chat_id,"Значение /sync от -0.5 до 1.5 сек.")
+                except ValueError:send_text(token,chat_id,"Значение от -0.5 до 1.5 сек.")
                 continue
-            if lower=="/ok":
-                return raw_words,delay,manual_cuts
-            if lower.startswith("/cut "):
+            if multiple:
+                i=part_ids.get(message.get("reply_to_message",{}).get("message_id"))
+                if i is None:
+                    send_text(token,chat_id,"Ответь именно на сообщение с нужной частью текста. Когда закончишь, напиши «Готово».")
+                    continue
                 try:
-                    raw_words,cut=explicit_phrase_cut(raw_words,text[5:])
-                    manual_cuts.append(cut)
-                    send_text(token,chat_id,"✂️ Фраза будет удалена из видео и звука. Ответь /ok или продолжи исправления.")
+                    edited[i]=review_plain_text(parts[i],text,duration)
+                    send_text(token,chat_id,f"✅ Часть {i+1} принята. Вырежу фрагментов: {len(edited[i][1])}. Когда закончишь, напиши «Готово».")
                 except ValueError as exc:send_text(token,chat_id,str(exc))
                 continue
-            if lower.startswith("/fix "):
-                try:return apply_word_fixes(raw_words,text[5:]),delay,manual_cuts
-                except ValueError as exc:send_text(token,chat_id,str(exc));continue
-            if lower.startswith("/text "):
-                try:
-                    corrected,cuts=review_text_cuts(raw_words,text[6:],duration)
-                    return corrected,delay,manual_cuts+cuts
-                except ValueError as exc:send_text(token,chat_id,str(exc));continue
-            if lower:
-                send_text(token,chat_id,"Ожидаю /ok, /cut фраза, /fix, /text или /sync 0.4.")
-    raise TimeoutError("Не получено подтверждение субтитров за 15 минут.")
-
+            try:
+                # Backwards compatibility for old clients; no commands required.
+                if lower.startswith("/cut "):
+                    raw_words,cut=explicit_phrase_cut(raw_words,text[5:])
+                    manual_cuts.append(cut)
+                    send_text(token,chat_id,"✂️ Фраза будет вырезана. Напиши «Готово» или пришли исправленный текст.")
+                    continue
+                if lower.startswith("/fix "):
+                    return apply_word_fixes(raw_words,text[5:]),delay,manual_cuts
+                if lower.startswith("/text "):text=text[6:]
+                if text.startswith("/"):
+                    send_text(token,chat_id,"Пришли исправленный текст обычным сообщением или напиши «Готово».")
+                    continue
+                corrected,cuts=review_plain_text(raw_words,text,duration)
+                return corrected,delay,manual_cuts+cuts
+            except ValueError as exc:send_text(token,chat_id,str(exc))
+    raise TimeoutError("Не получено подтверждение текста за 15 минут.")
 
 
 def receive_telegram_source(token,owner,folder,stage):
