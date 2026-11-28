@@ -258,6 +258,12 @@ def wait_for_transcript_review(
 ) -> tuple[list[tuple[float,float,str]],float,list[tuple[float,float]]]:
     from speech_review import review_text_cuts,explicit_phrase_cut,review_plain_text
     manual_cuts=[]
+    def accept_edit(original,text):
+        warnings=[]
+        corrected,cuts=review_plain_text(original,text,duration,warnings=warnings)
+        if warnings:
+            send_text(token,chat_id,"⚠️ Текст принят, но в отдельных местах исправления нельзя надёжно сопоставить с речью. Не буду случайно вырезать нужные слова.\n"+"\n".join(warnings[:5]))
+        return corrected,cuts
     if not plain_transcript(raw_words):
         raise ValueError("Не удалось распознать речь. Попробуй другой исходник.")
     recent=call_api(token,"getUpdates",{"offset":-1,"limit":1,"timeout":0})
@@ -325,7 +331,7 @@ def wait_for_transcript_review(
                     send_text(token,chat_id,"Ответь именно на сообщение с нужной частью текста. Когда закончишь, напиши «Готово».")
                     continue
                 try:
-                    edited[i]=review_plain_text(parts[i],text,duration)
+                    edited[i]=accept_edit(parts[i],text)
                     send_text(token,chat_id,f"✅ Часть {i+1} принята. Вырежу фрагментов: {len(edited[i][1])}. Когда закончишь, напиши «Готово».")
                 except ValueError as exc:send_text(token,chat_id,str(exc))
                 continue
@@ -342,7 +348,7 @@ def wait_for_transcript_review(
                 if text.startswith("/"):
                     send_text(token,chat_id,"Пришли исправленный текст обычным сообщением или напиши «Готово».")
                     continue
-                corrected,cuts=review_plain_text(raw_words,text,duration)
+                corrected,cuts=accept_edit(raw_words,text)
                 return corrected,delay,manual_cuts+cuts
             except ValueError as exc:send_text(token,chat_id,str(exc))
     raise TimeoutError("Не получено подтверждение текста за 15 минут.")
