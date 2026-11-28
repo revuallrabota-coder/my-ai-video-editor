@@ -8,7 +8,7 @@ def plan_inserts(specs,words,duration):
     slots=[]
     missing=[]
     for spec in specs:
-        path,phrase,length,source_start=spec
+        path,phrase,length,source_start=spec[:4]
         if phrase.lower()=="авто":
             # Prefer a spoken invitation to show details. Never place an
             # unidentified source clip at an arbitrary point in the speech.
@@ -21,6 +21,10 @@ def plan_inserts(specs,words,duration):
         else:
             anchor=[_retake_key(w) for w in phrase.split() if _retake_key(w)]
             matches=[i for i in range(len(keys)-len(anchor)+1) if anchor and keys[i:i+len(anchor)]==anchor]
+        if not matches and phrase.lower()!="авто":
+            # Topic wording may be inflected: match meaningful word stems.
+            wanted=[_retake_key(w)[:4] for w in phrase.split() if len(_retake_key(w))>=4]
+            matches=[i for i,k in enumerate(keys) if any(k.startswith(w) for w in wanted)]
         if not matches:
             missing.append(phrase);continue
         t=max(0.,float(words[matches[0]][0]))
@@ -37,7 +41,20 @@ def render_inserts(base,output,specs,words,quality):
     from telegram_editor import duration_and_audio,execute
     from export_profiles import get_export_profile
     duration,_=duration_and_audio(base)
-    slots,missing=plan_inserts(specs,words,duration)
+    prepared=[];visual_missing=[]
+    for spec in specs:
+        path,phrase,length,source_start=spec[:4]
+        visual=spec[4] if len(spec)>4 else None
+        if visual:
+            from visual_broll import choose_visual_start
+            source_duration,_=duration_and_audio(path)
+            source_start=choose_visual_start(path,visual,length,source_duration)
+            if source_start is None:
+                visual_missing.append(phrase+" (не найден нужный кадр)")
+                continue
+        prepared.append((path,phrase,length,source_start))
+    slots,missing=plan_inserts(prepared,words,duration)
+    missing.extend(visual_missing)
     if not slots:return base,0,missing
     p=get_export_profile(quality)
     args=["ffmpeg","-hide_banner","-loglevel","error","-y","-threads","2","-i",str(base)]
