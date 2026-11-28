@@ -255,7 +255,9 @@ def wait_for_transcript_review(
     raw_words: list[tuple[float,float,str]],
     duration: float,
     delay: float,
-) -> tuple[list[tuple[float,float,str]],float]:
+) -> tuple[list[tuple[float,float,str]],float,list[tuple[float,float]]]:
+    from speech_review import review_text_cuts,explicit_phrase_cut
+    manual_cuts=[]
     transcript = plain_transcript(raw_words)
     if not transcript:
         raise ValueError("Не удалось распознать речь. Попробуй другой исходник.")
@@ -268,6 +270,7 @@ def wait_for_transcript_review(
         + transcript[:3500]
         + "\n\n⏱ Сдвиг титров: +"+str(round(delay,2))+" сек.\n"
         "Ответь /ok или /fix ошибка=правильно, /text ПОЛНЫЙ ТЕКСТ.\n"
+        "Удалённые из /text фразы вырезаются из видео и звука. /cut точная фраза — вырезать фразу. После /cut подтверди /ok.\n"
         "Если надписи выходят рано, перед /ok отправь /sync 0.5 "
         "(можно до 1.5 сек)."
     )
@@ -296,11 +299,22 @@ def wait_for_transcript_review(
                     send_text(token,chat_id,"Значение /sync от -0.5 до 1.5 сек.")
                 continue
             if lower=="/ok":
-                return raw_words,delay
+                return raw_words,delay,manual_cuts
+            if lower.startswith("/cut "):
+                try:
+                    raw_words,cut=explicit_phrase_cut(raw_words,text[5:])
+                    manual_cuts.append(cut)
+                    send_text(token,chat_id,"✂️ Фраза будет удалена из видео и звука. Ответь /ok или продолжи исправления.")
+                except ValueError as exc:send_text(token,chat_id,str(exc))
+                continue
             if lower.startswith("/fix "):
-                return apply_word_fixes(raw_words,text[5:]),delay
+                try:return apply_word_fixes(raw_words,text[5:]),delay,manual_cuts
+                except ValueError as exc:send_text(token,chat_id,str(exc));continue
             if lower.startswith("/text "):
-                return align_corrected_words(raw_words,text[6:],duration),delay
+                try:
+                    corrected,cuts=review_text_cuts(raw_words,text[6:],duration)
+                    return corrected,delay,manual_cuts+cuts
+                except ValueError as exc:send_text(token,chat_id,str(exc));continue
             if lower:
                 send_text(token,chat_id,"Ожидаю /ok, /fix, /text или /sync 0.4.")
     raise TimeoutError("Не получено подтверждение субтитров за 15 минут.")
@@ -479,7 +493,9 @@ def main() -> None:
                             ". Оставляю последние варианты. Ранние дубли вырежу из видео и звука; "
                             "ниже текст без этих повторов для проверки.")
                 stage("review","📝 Текст готов. Жду проверки КАЖДОГО слова перед монтажом.")
-                words,delay=wait_for_transcript_review(token,owner,words,seconds,delay)
+                words,delay,manual_cuts=wait_for_transcript_review(token,owner,words,seconds,delay)
+                repeat_cuts=tuple(repeat_cuts)+tuple(manual_cuts)
+                if manual_cuts:send_text(token,owner,f"✂️ Вырежу из изображения и звука {len(manual_cuts)} удалённых фрагментов.")
                 stage("planning","🧠 Подбираю смысловые вставки по тексту.")
                 # Explain WHY an illustration appears, never hide arbitrary
                 # decorative insert choices from the author of the Reels.
