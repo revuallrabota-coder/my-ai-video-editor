@@ -36,7 +36,7 @@ def telegram_copy(master: Path, dest: Path, *, max_bytes: int=TELEGRAM_SAFE_BYTE
     if duration<=0:
         raise ValueError("Некорректная длительность готового видео.")
     dest.parent.mkdir(parents=True,exist_ok=True)
-    audio_bps=128000 if has_audio else 0
+    audio_bps=192000 if has_audio else 0
     base=int((target_bytes*8/duration-audio_bps)*.965)
     # A two-minute clip can use ~2.75 Mbps video + 128 kbps audio.
     if base<120000:
@@ -70,7 +70,7 @@ def telegram_copy(master: Path, dest: Path, *, max_bytes: int=TELEGRAM_SAFE_BYTE
                 "-movflags","+faststart"
             ]
             if has_audio:
-                second += ["-map","0:a:0","-c:a","aac","-b:a","128k","-ar","48000"]
+                second += ["-map","0:a:0","-c:a","aac","-b:a","192k","-ar","48000"]
             else:
                 second += ["-an"]
             second.append(str(dest))
