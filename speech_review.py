@@ -233,10 +233,9 @@ def align_corrected_words(
 
 
 def _shorter_replacement(original_keys, corrected_keys):
-    """Find a uniquely plausible monotonic match for a mixed correction/deletion."""
+    """Find a confident monotonic match for a mixed correction/deletion."""
     n,m=len(original_keys),len(corrected_keys)
     if n>80 or m>80:return None
-    # Keep the best two distinct assignments to detect ambiguous alignments.
     paths={0:[(0.,())]}
     for key in corrected_keys:
         next_paths={}
@@ -257,20 +256,45 @@ def _shorter_replacement(original_keys, corrected_keys):
     return choices[0][1]
 
 
-def review_text_cuts(original: Sequence[Word], corrected: str, duration: float):
-    """Make explicit text deletions physical edit decisions; preserve spelling fixes."""
-    aligned=align_corrected_words(original,corrected,duration)
-    a=[_normal(w[2]) for w in original]
-    new_words=corrected.split()
-    b=[_normal(w) for w in new_words]
+def _review_tokens(text):
+    # A standalone punctuation mark is not an extra spoken word.
+    result=[]
+    for token in text.split():
+        if not _normal(token):
+            if result:result[-1]+=token
+        else:result.append(token)
+    return result
+
+
+def review_text_cuts(original: Sequence[Word], corrected: str, duration: float, *, warnings=None):
+    """Apply confirmed deletions without rejecting a whole corrected transcript.
+
+    Strongly aligned speech is cut precisely. An uncertain mixed rewrite is
+    retained as audio, with corrected subtitles and a specific user-facing
+    warning, rather than guessing which spoken word to destroy.
+    """
+    notes=warnings if warnings is not None else []
+    new_words=_review_tokens(corrected)
+    if not new_words:raise ValueError("В тексте должно остаться хотя бы одно слово речи.")
+    aligned=align_corrected_words(original," ".join(new_words),duration)
+    a=[_normal(w[2]).replace("ё","е") for w in original]
+    b=[_normal(w).replace("ё","е") for w in new_words]
     cuts=[]
     output=[]
     def append_cut(i,j):
         cut=_speech_cut(original,i,j)
         if cut is None:
-            raise ValueError("Таймкоды удалённой фразы пересекаются с соседними словами. Проверь текст и отправь ещё раз.")
-        # Never extend a part's edit outside its known speech boundaries.
-        cuts.append((max(original[0][0],cut[0]),min(original[-1][1],cut[1])))
+            # Whisper occasionally overlaps adjacent words. Use only the
+            # interval not occupied by a retained neighbor.
+            left=max(0.,original[i][0],original[i-1][1] if i else 0.)
+            right=min(duration,original[j-1][1],original[j][0] if j<len(original) else duration)
+            if right<=left:
+                notes.append("Пересекаются таймкоды: «"+plain_transcript(original[i:j])[:120]+"»")
+                return False
+            cut=(left,right)
+        left=max(original[0][0],cut[0]);right=min(original[-1][1],cut[1])
+        if right>left:cuts.append((left,right));return True
+        return False
     cursor=0
     for tag,i,j,k,l in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
         count=l-k
@@ -280,37 +304,46 @@ def review_text_cuts(original: Sequence[Word], corrected: str, duration: float):
         if tag=="replace" and j-i>count:
             match=_shorter_replacement(a[i:j],b[k:l])
             if match is None:
-                raise ValueError("В одном месте неясно, какие слова исправлены, а какие удалены. Пришли тот же текст, сохранив написание оставшихся слов в этом месте.")
-            keep={i+x for x in match}
-            p=i
-            while p<j:
-                if p in keep:p+=1;continue
-                q=p+1
-                while q<j and q not in keep:q+=1
-                append_cut(p,q);p=q
-            output.extend((original[i+x][0],original[i+x][1],new_words[k+t]) for t,x in enumerate(match))
+                # Keep ambiguous audio, but continue editing every other
+                # confirmed deletion. Preserve its whole time span so the
+                # pause trimmer cannot silently remove an uncertain word.
+                left=original[i][0];right=original[j-1][1]
+                step=(right-left)/max(1,count)
+                output.extend((left+t*step,left+(t+1)*step,new_words[k+t]) for t in range(count))
+                notes.append("Неоднозначная замена: «"+plain_transcript(original[i:j])[:100]+"» → «"+" ".join(new_words[k:l])[:100]+"»; звук этого участка сохранён.")
+            else:
+                keep={i+x for x in match}
+                p=i
+                while p<j:
+                    if p in keep:p+=1;continue
+                    q=p+1
+                    while q<j and q not in keep:q+=1
+                    append_cut(p,q);p=q
+                output.extend((original[i+x][0],original[i+x][1],new_words[k+t]) for t,x in enumerate(match))
+        elif tag=="equal":
+            output.extend((original[i+t][0],original[i+t][1],new_words[k+t]) for t in range(count))
         else:
+            # For spelling or word splitting, use the time span of the
+            # replacement block. Added text is a caption correction, not TTS.
             output.extend(aligned[cursor:cursor+count])
         cursor+=count
     return output,cuts
 
 
-def review_plain_text(original: Sequence[Word], corrected: str, duration: float):
-    """Reject unrelated chat messages instead of interpreting them as edits."""
+def review_plain_text(original: Sequence[Word], corrected: str, duration: float, *, warnings=None):
+    """Reject unrelated chat messages, not legitimate edited speech."""
     corrected=corrected.strip()
-    a=[_normal(w[2]) for w in original]
-    b=[_normal(w) for w in corrected.split()]
+    a=[_normal(w[2]).replace("ё","е") for w in original]
+    b=[_normal(w).replace("ё","е") for w in _review_tokens(corrected)]
     if not b or not any(b):
         raise ValueError("В тексте должно остаться хотя бы одно слово речи.")
-    # At least one recognizable word or close spelling match. Don't start
-    # rendering on an unrelated message, URL, or accidental chat reply.
     exact=set(a)&set(b)
     if not exact and not any(
         difflib.SequenceMatcher(None,x,y,autojunk=False).ratio()>=.72
         for x in a[:200] for y in b[:40] if x and y
     ):
         raise ValueError("Не похоже на исправленный текст речи. Скопируй текст, удали лишнее и отправь оставшийся текст.")
-    return review_text_cuts(original,corrected,duration)
+    return review_text_cuts(original,corrected,duration,warnings=warnings)
 
 
 def explicit_phrase_cut(words: Sequence[Word], phrase: str):
