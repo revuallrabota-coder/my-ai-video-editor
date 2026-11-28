@@ -2,6 +2,8 @@ name: "Confirmed speech and real cutaway checks"
 on:
   push:
     paths:
+      - bot_api_editor.py
+      - yandex_source.py
       - speech_review.py
       - telegram_editor.py
       - reference_editor.py
@@ -21,7 +23,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt requests
       - run: python -m py_compile yandex_source.py speech_review.py telegram_editor.py reference_editor.py process_uploaded_video.py user_broll.py
       - run: python test_user_montage.py
       - run: python test_speech_review.py
