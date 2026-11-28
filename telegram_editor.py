@@ -182,8 +182,10 @@ def get_speech_keep_ranges(
     duration=float(duration)
     if duration<=0:
         raise ValueError("Некорректная длительность.")
-    if mode=="off" or not words:
+    if mode=="off":
         return [Segment(0.0,duration)]
+    if not words:
+        raise ValueError("Нет распознанной речи. Не отправляю простую склейку вместо разговорного монтажа.")
     threshold,pad={
         "gentle":(.85,.24),
         "balanced":(.52,.16),
@@ -194,7 +196,7 @@ def get_speech_keep_ranges(
         if b>a and str(t).strip() and a<duration
     )
     if not ordered:
-        return [Segment(0.0,duration)]
+        raise ValueError("Нет корректных таймкодов речи.")
     # Merge overlapping speech windows so we never cut inside a word.
     merged=[]
     for a,b in ordered:
