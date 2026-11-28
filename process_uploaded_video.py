@@ -413,10 +413,11 @@ def main() -> None:
             # This is critical for 3 GB on the Free plan's 5 GB TOTAL DO
             # storage. The verified source files are now local to GitHub;
             # free the remote shards BEFORE generating/uploading the master.
+            user_inserts=[]
             if metadata.get("transport")=="yandex":
                 from yandex_source import receive_yandex_source
                 stage("waiting_telegram","Ожидаю ссылки на видео с Яндекс Диска.")
-                clips=receive_yandex_source(token,owner,root/"source_clips",stage,created_ms=metadata.get("created"))
+                clips=receive_yandex_source(token,owner,root/"source_clips",stage,created_ms=metadata.get("created"),insert_specs=user_inserts)
             elif metadata.get("transport")=="telegram":
                 stage("waiting_telegram","Ожидаю исходное видео в чате Telegram.")
                 clips=[receive_telegram_source(token,owner,root/"source_clips",stage)]
@@ -572,6 +573,7 @@ def main() -> None:
                 )),
                 private_assets=private_assets,
                 repeat_cuts=tuple(repeat_cuts),
+                user_inserts=tuple(user_inserts),
             )
             if mode in ("my_style", "reference"):
                 from reference_editor import montage_by_reference
@@ -618,8 +620,11 @@ def main() -> None:
                 )
             # Сохраняем фактические результаты наложения, а не обещаем
             # эмодзи и звук, если они не были добавлены рендерером.
+            if stats.get("user_insert_missing"):
+                send_text(token,owner,"⚠️ Не нашла подтверждённую фразу или подходящий отрезок для вставок: "+", ".join(stats["user_insert_missing"])[:350])
             effect_report = (
                 "\n✂️ Удалено повторных дублей: " + str(len(repeat_cuts))
+                + "\n🎞 Вставки из твоих видео: " + str(stats.get("user_insert_count",0))
                 + "\n✨ Эмодзи: " + str(stats.get("emoji_count", 0))
                 + " · 🔊 акценты: " + str(stats.get("sfx_count", 0))
                 + " · 🎵 звуки титров: " + str(stats.get("caption_sfx_count", 0))
