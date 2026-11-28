@@ -1086,7 +1086,7 @@ def apply_effects(
             filters.append(
                 "".join(track_inputs)
                 + f"amix=inputs={len(track_inputs)}:duration=first:"
-                + "normalize=0,alimiter=limit=0.96[mixed]"
+                + "weights=\'" + " ".join(["1"]+["0.65"]*(len(track_inputs)-1)) + "\':normalize=0,alimiter=limit=0.89:level=0:latency=1[mixed]"
             )
             sound_output = "[mixed]"
 
