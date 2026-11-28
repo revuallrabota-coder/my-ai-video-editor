@@ -99,7 +99,7 @@ def fetch_public_video(link,folder,session=None,*,index=1,remaining=MAX_TOTAL_BY
     except requests.RequestException:
         raise ValueError("Сеть Яндекс Диска недоступна или скачивание прервалось.") from None
 
-def receive_yandex_source(token,owner,folder,stage):
+def receive_yandex_source(token,owner,folder,stage,*,created_ms=None):
     from telegram_editor import duration_and_audio
     prompt=call_api(token,"sendMessage",{"chat_id":owner,"text":
         "✅ Настройки сохранены. Пришли ссылки на 1–12 видео с Яндекс Диска: "
@@ -109,6 +109,9 @@ def receive_yandex_source(token,owner,folder,stage):
         "Отключай общий доступ только после подтверждения скачивания каждого файла. "
         "Жду ссылки 30 минут."})
     min_id=int(prompt["message_id"])
+    # Accept messages sent after project creation, even during runner startup.
+    # Older projects without a timestamp keep the original prompt boundary.
+    created_second=int(created_ms)//1000 if isinstance(created_ms,(int,float)) and created_ms>0 else None
     deadline=time.monotonic()+1800
     offset=None
     clips=[]
@@ -122,7 +125,11 @@ def receive_yandex_source(token,owner,folder,stage):
             offset=update["update_id"]+1
             msg=update.get("message",{})
             if (msg.get("from",{}).get("id")!=owner or msg.get("chat",{}).get("id")!=owner
-                or msg.get("chat",{}).get("type")!="private" or msg.get("message_id",0)<=min_id):
+                or msg.get("chat",{}).get("type")!="private"):
+                continue
+            if created_second is not None and isinstance(msg.get("date"),int):
+                if msg["date"]<created_second:continue
+            elif msg.get("message_id",0)<=min_id:
                 continue
             text=str(msg.get("text","")).strip()
             if text.lower()=="/cancel":
