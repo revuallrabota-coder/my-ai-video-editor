@@ -101,11 +101,12 @@ def fetch_public_video(link,folder,session=None,*,index=1,remaining=MAX_TOTAL_BY
 
 def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_specs=None):
     from telegram_editor import duration_and_audio
+    from montage_instructions import parse_direction
     prompt=call_api(token,"sendMessage",{"chat_id":owner,"text":
         "✅ Настройки сохранены. Пришли ссылки на 1–12 видео с Яндекс Диска: "
         "можно все в одном сообщении или по одной. До 1 ГБ на файл, 3 ГБ "
         "и 10 минут суммарно. После всех ссылок напиши «Начать монтаж», чтобы начать "
-        "нарезку и монтаж. Для второго видео напиши «Вставка 2» или «Речь 2». Можно уточнить фразу: «Вставка 2 вблизи». /cancel — отмена. "
+        "нарезку и монтаж. Опиши обычными словами: «Второе видео вставь, когда я говорю про цвет, покажи как открываю гель-лак». Или «Второе видео — продолжение речи». /cancel — отмена. "
         "Отключай общий доступ только после подтверждения скачивания каждого файла. "
         "Жду ссылки 30 минут."})
     min_id=int(prompt["message_id"])
@@ -135,6 +136,19 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
             text=str(msg.get("text","")).strip()
             if text.lower()=="/cancel":
                 raise ValueError("Загрузка через Яндекс Диск отменена.")
+            direction=parse_direction(text) if insert_specs is not None else None
+            if direction and not text.lower().startswith(("вставка ","речь ")):
+                index,role,anchor,length,source_start,visual=direction
+                if not 1<=index<=len(clips):
+                    send_text(token,owner,"Сначала дождись скачивания видео с этим номером.")
+                    continue
+                if role=="main":
+                    roles[index]=None
+                    send_text(token,owner,f"✅ Видео №{index} — продолжение речи.")
+                else:
+                    roles[index]=(clips[index-1],anchor,length,source_start,visual)
+                    send_text(token,owner,f"✅ Видео №{index} — короткая вставка. "+("Подберу место по речи." if anchor=="авто" else f"Ориентир в речи: «{anchor}». ")+("Попробую найти нужное действие по кадрам. Если не получится, сообщу." if visual else "Использую начало видео; для поиска конкретного действия опиши его."))
+                continue
             if insert_specs is not None and text.lower() in ("/insert","вставка","/main","речь"):
                 send_text(token,owner,"Укажи номер видео: например «Вставка 2» или «Речь 2».")
                 continue
@@ -212,6 +226,6 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
                     f"✅ Видео №{len(clips)} скачано: {target.stat().st_size/1e6:.1f} МБ за {elapsed:.1f} сек. "
                     f"Всего {len(clips)} видео, {duration:.0f} сек. "
                     "Общий доступ к этому файлу можно отключить. "
-                    + ("Напиши «Вставка "+str(len(clips))+"» или «Речь "+str(len(clips))+"». Затем «Начать монтаж»." if insert_specs is not None and len(clips)>1 else "Пришли ещё ссылку или напиши /montage."))
+                    + ("Опиши, что сделать с видео №"+str(len(clips))+", например «Второе видео вставь, когда говорю про цвет, покажи открытие гель-лака». Затем «Начать монтаж»." if insert_specs is not None and len(clips)>1 else "Пришли ещё ссылку или напиши /montage."))
                 stage("waiting_telegram",f"Добавлено {len(clips)} видео. Жду ссылки или /montage.")
     raise TimeoutError("Не получено подтверждение /montage за 30 минут. Запусти монтаж заново.")
