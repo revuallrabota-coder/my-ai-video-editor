@@ -56,6 +56,22 @@ class MontageTests(unittest.TestCase):
         self.assertEqual(plain_transcript(w),"цвет покажу")
         self.assertLessEqual(c[0],.5)
         self.assertGreaterEqual(c[1],1.2)
+    def test_poll_retries_same_offset(self):
+        import bot_api_editor as bot
+        import requests
+        good=types.SimpleNamespace(ok=True,json=lambda:{"ok":True,"result":[]})
+        with patch.object(bot.requests,"post",side_effect=[requests.Timeout(),good]) as post, patch.object(bot.time,"sleep"):
+            self.assertEqual(bot.call_api("fake","getUpdates",{"offset":42}),[])
+            self.assertEqual(post.call_count,2)
+            self.assertEqual(post.call_args_list[0].kwargs["data"],post.call_args_list[1].kwargs["data"])
+    def test_natural_direction(self):
+        from montage_instructions import parse_direction
+        self.assertEqual(parse_direction("Второе видео вставь, когда я говорю про цвет, покажи как открываю гель-лак"),(2,"insert","цвет",2.5,0.,"open_bottle"))
+        self.assertEqual(parse_direction("Третье видео — продолжение речи")[1],"main")
+    def test_auto_insert(self):
+        slots,missing=plan_inserts([(Path("a"),"авто",2.5,0)],[(1,1.4,"покажу"),(2,2.4,"вблизи")],8)
+        self.assertEqual(slots[0][0],2)
+        self.assertFalse(missing)
     def test_anchor_order(self):
         w=[(1,1.3,"покажу"),(1.4,1.7,"вблизи"),(6,6.5,"цвет")]
         slots,missing=plan_inserts([(Path("a"),"вблизи",2.5,0),(Path("b"),"вблизи",2,0),(Path("c"),"нет",2,0)],w,10)
