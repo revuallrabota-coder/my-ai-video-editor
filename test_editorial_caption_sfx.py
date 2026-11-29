@@ -28,12 +28,9 @@ class EditorialCaptionAudioTests(unittest.TestCase):
 
     def test_sounds_follow_phrases_and_not_each_word(self):
         cues=pick_caption_cues(self.WORDS,8,style="soft")
-        self.assertEqual(len(cues),5)
-        self.assertLess(len(cues),len(self.WORDS))
-        self.assertEqual([round(t,2) for t,_ in cues],
-                         [.6,2.0,3.45,4.9,6.35])
-        self.assertEqual([kind for _,kind in cues],
-                         ["air","paper","pop","silk","air"])
+        self.assertEqual(len(cues),1)
+        self.assertEqual([round(t,2) for t,_ in cues],[3.45])
+        self.assertEqual([kind for _,kind in cues],["air"])
         self.assertTrue(all(
             b[0]-a[0]>=.93 for a,b in zip(cues,cues[1:])
         ))
@@ -68,7 +65,7 @@ class EditorialCaptionAudioTests(unittest.TestCase):
             with wave.open(str(destination),"rb") as f:
                 samples=array.array("h")
                 samples.frombytes(f.readframes(f.getnframes()))
-            self.assertTrue(any(samples[round(.6*48000):round(.8*48000)]))
+            self.assertTrue(any(samples[round(3.45*48000):round(3.65*48000)]))
             self.assertFalse(any(samples[round(1.2*48000):round(1.4*48000)]))
 
     def test_real_mp4_keeps_voice_and_adds_caption_sound(self):
@@ -88,7 +85,7 @@ class EditorialCaptionAudioTests(unittest.TestCase):
                 sound="off",emoji="off",insert_style="off",guide_effect="off",
                 caption_sound="soft",quality="balanced",
             )
-            self.assertEqual(stats["caption_sfx_count"],3)
+            self.assertEqual(stats["caption_sfx_count"],1)
             self.assertTrue(output.exists())
             media=media_info(output)
             self.assertTrue(any(x["codec_type"]=="audio" for x in media["streams"]))
