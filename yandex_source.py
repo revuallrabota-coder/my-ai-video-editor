@@ -6,9 +6,10 @@ from urllib.parse import urlsplit, urljoin
 
 import requests
 from bot_api_editor import call_api, send_text
+from google_drive_source import drive_link, fetch_drive_video
 
 API="https://cloud-api.yandex.net/v1/disk/public/resources"
-MAX_BYTES=1_000_000_000
+MAX_BYTES=3_000_000_000
 MAX_TOTAL_BYTES=3_000_000_000
 MAX_FILES=12
 SUFFIXES={".mp4",".mov",".m4v",".webm",".mkv"}
@@ -23,7 +24,8 @@ def public_links(text):
     """Extract supported links in message order, including a pasted list."""
     result=[]
     for candidate in re.findall(r"https://[^\s<>]+",str(text)):
-        link=public_link(candidate.rstrip(".,;!)]}"))
+        candidate=candidate.rstrip(".,;!)]}")
+        link=public_link(candidate) or (candidate if drive_link(candidate) else None)
         if link:
             result.append(link)
     return list(dict.fromkeys(result))
@@ -57,7 +59,7 @@ def fetch_public_video(link,folder,session=None,*,index=1,remaining=MAX_TOTAL_BY
         if meta.get("type")!="file" or ext not in SUFFIXES:
             raise ValueError("Нужна ссылка на один видеофайл MP4, MOV, M4V, WEBM или MKV, не папку.")
         if not isinstance(size,int) or not 4096<=size<=MAX_BYTES:
-            raise ValueError("Для пробной загрузки через Диск принимаю видео до 1 ГБ.")
+            raise ValueError("Видео должно быть от 4 КБ до 3 ГБ.")
         if size>remaining:
             raise ValueError("Общий размер исходников не должен превышать 3 ГБ.")
         with session.get(API+"/download",params=params,timeout=(10,30),allow_redirects=False) as r:
@@ -103,8 +105,8 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
     from telegram_editor import duration_and_audio
     from montage_instructions import parse_direction
     prompt=call_api(token,"sendMessage",{"chat_id":owner,"text":
-        "✅ Настройки сохранены. Пришли ссылки на 1–12 видео с Яндекс Диска: "
-        "можно все в одном сообщении или по одной. До 1 ГБ на файл, 3 ГБ "
+        "✅ Настройки сохранены. Пришли ссылки на 1–12 видео с Яндекс или Google Диска: "
+        "можно смешивать оба диска. Яндекс бесплатно до 1 ГБ, Google до 3 ГБ на файл. Всего 3 ГБ "
         "и 10 минут суммарно. После всех ссылок напиши «Начать монтаж», чтобы начать "
         "нарезку и монтаж. Опиши обычными словами: «Второе видео вставь, когда я говорю про цвет, покажи как открываю гель-лак». Или «Второе видео — продолжение речи». /cancel — отмена. "
         "Отключай общий доступ только после подтверждения скачивания каждого файла. "
@@ -192,7 +194,7 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
             links=public_links(text)
             if not links:
                 if text:
-                    send_text(token,owner,"Пришли ссылки на видео с Яндекс Диска или /montage для запуска.")
+                    send_text(token,owner,"Пришли ссылки на видео с Яндекс или Google Диска либо напиши «Начать монтаж».")
                 continue
             for link in links:
                 if link in seen:
@@ -201,12 +203,14 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
                 if len(clips)>=MAX_FILES or total>=MAX_TOTAL_BYTES:
                     send_text(token,owner,"Лимит проекта достигнут. Напиши /montage.")
                     break
-                stage("downloading","Скачиваю исходное видео с Яндекс Диска.")
+                provider="Google Диска" if drive_link(link) else "Яндекс Диска"
+                stage("downloading","Скачиваю исходное видео с "+provider+".")
                 send_text(token,owner,f"📥 Скачиваю видео №{len(clips)+1}.")
                 target=None
                 try:
                     started=time.monotonic()
-                    target=fetch_public_video(link,folder,index=len(clips)+1,remaining=MAX_TOTAL_BYTES-total)
+                    fetcher=fetch_drive_video if drive_link(link) else fetch_public_video
+                    target=fetcher(link,folder,index=len(clips)+1,remaining=MAX_TOTAL_BYTES-total)
                     seconds,audio=duration_and_audio(target)
                     if not 0<seconds or duration+seconds>600:
                         raise ValueError("Общая длительность видео должна быть не больше 10 минут.")
@@ -215,7 +219,7 @@ def receive_yandex_source(token,owner,folder,stage,*,created_ms=None,insert_spec
                     # Do not expose signed download URLs or ffmpeg internals.
                     reason=str(exc) if isinstance(exc,ValueError) else "Не удалось прочитать видео."
                     send_text(token,owner,reason+" Пришли другую ссылку или /montage для уже добавленных видео.")
-                    stage("waiting_telegram","Ожидаю остальные ссылки с Яндекс Диска.")
+                    stage("waiting_telegram","Ожидаю остальные ссылки с Яндекс или Google Диска.")
                     continue
                 elapsed=max(0.1,time.monotonic()-started)
                 seen.add(link)
