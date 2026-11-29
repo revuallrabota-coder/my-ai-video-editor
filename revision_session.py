@@ -163,10 +163,10 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                             raise ValueError("Для исправления только субтитров сохрани количество слов. Или используй /fix ошибка=правильно.")
                         candidate_words=[(a,b,w) for (a,b,_),w in zip(active_words,tokens)]
                         structural=True
-                    elif re.search(r"перенес|перенос|перенеси|поставь|сделай|вынеси",s) and re.search(r"начал|первые секунд|вступлен",s):
+                    elif re.search(r"перенес|перенос|перенеси|поставь|сделай|сделать|вынеси",s) and re.search(r"начал|первые секунд|вступлен",s):
                         match=re.search(r'[«"]([^»"]+)[»"]',text)
                         if not match:
-                            match=re.search(r"где\s+я\s+говорю\s+(.+?)(?:,?\s+в\s+(?:самое\s+)?начало|,?\s+сделай\s+в\s+самом\s+начале|$)",text,re.I)
+                            match=re.search(r"где\s+я\s+говорю\s+(.+?)(?:,?\s+в\s+(?:самое\s+)?начало|,?\s+сдела(?:й|ть)\s+в\s+самом\s+начале|$)",text,re.I)
                         if not match:raise ValueError("Напиши: Перенеси фразу «точные слова из речи» в начало.")
                         if any(a>.05 or b<duration-.05 for a,b,_ in edits):
                             raise ValueError("В этом проекте уже есть точечные правки звука. Перенос изменит их таймкоды; начни с переноса фразы в новом проекте.")

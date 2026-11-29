@@ -133,6 +133,30 @@ class MontageTests(unittest.TestCase):
         self.assertEqual([w[2] for w in mapped],["тонкие","ногти","Привет","дальше"])
         self.assertLess(mapped[0][0],.1)
         with self.assertRaises(ValueError):move_phrase_bounds(words,"несуществующая фраза")
+    def test_real_ffmpeg_moved_hook(self):
+        from speech_review import move_ranges_first
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); source=root/"source.mp4"; out=root/"out.mp4"
+            subprocess.run(["ffmpeg","-loglevel","error","-y","-f","lavfi","-i","color=red:s=180x320:r=30:d=2",
+                            "-f","lavfi","-i","color=blue:s=180x320:r=30:d=2","-f","lavfi","-i","sine=frequency=440:duration=2",
+                            "-f","lavfi","-i","sine=frequency=880:duration=2","-filter_complex",
+                            "[0:v][2:a][1:v][3:a]concat=n=2:v=1:a=1[v][a]","-map","[v]","-map","[a]",
+                            "-c:v","libx264","-threads","2","-c:a","aac",str(source)],check=True)
+            ranges=move_ranges_first([Segment(0,4)],(2.,4.))
+            base_video(source,out,ranges,True,audio_profile="off",quality="balanced")
+            duration,audio=duration_and_audio(out)
+            self.assertTrue(audio)
+            self.assertAlmostEqual(duration,4,delta=.25)
+            def pixel(t):
+                return subprocess.check_output(["ffmpeg","-loglevel","error","-ss",str(t),"-i",str(out),"-frames:v","1","-vf","scale=1:1","-f","rawvideo","-pix_fmt","rgb24","-"])
+            self.assertGreater(pixel(.5)[2],pixel(.5)[0])
+            self.assertGreater(pixel(2.7)[0],pixel(2.7)[2])
+            import numpy as np
+            for t,expected in ((.5,880),(2.7,440)):
+                raw=subprocess.check_output(["ffmpeg","-loglevel","error","-ss",str(t),"-i",str(out),"-t",".4","-vn","-ac","1","-ar","8000","-f","s16le","-"])
+                samples=np.frombuffer(raw,dtype="<i2")
+                freq=np.fft.rfftfreq(len(samples),1/8000)[np.argmax(np.abs(np.fft.rfft(samples)))]
+                self.assertAlmostEqual(freq,expected,delta=15)
     def test_actual_chat_intake_multiple_clips(self):
         from revision_session import collect_local_roles
         a,b,c=map(Path,["a","b","c"])
