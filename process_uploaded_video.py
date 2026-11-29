@@ -459,6 +459,7 @@ def main() -> None:
                 send_text(token,owner,
                     "🧹 Исходники загружены на сервер монтажа. "
                     "Освобождаю бесплатное облачное хранилище перед экспортом.")
+            all_source_clips=list(clips)
             if metadata.get("transport") not in ("yandex","telegram") and len(clips)>1:
                 from revision_session import collect_local_roles
                 stage("waiting_telegram","Укажи назначение дополнительных видео в чате.")
@@ -613,38 +614,42 @@ def main() -> None:
                 user_inserts=tuple(user_inserts),
                 revision_dir=root/"revision",
             )
-            if mode in ("my_style", "reference"):
-                from reference_editor import montage_by_reference
-                stats=montage_by_reference(
-                    source,None,out,color=color,
-                    audio_profile=audio_profile,subtitle_style=subtitle_style,
-                    hook=str(config.get("hook","")),
-                    camera_style=str(config.get("camera_style","cinematic_pan")),
-                    speed=float(config.get("video_speed","1.2")),
-                    filter_style=str(config.get("video_filter","none")),
-                    caption_position=str(config.get("caption_position","middle")),
-                    font_profile=str(config.get("font_profile","old_money")),
-                    words_override=words,
-                    caption_animation=animation,
-                    sound_effects=sound,emoji_mode=emoji,
-                    hook_position=str(config.get("hook_position","off")),
-                    quality=quality,subtitle_delay=delay,
-                    **caption_extras,
-                )
-            else:
-                from telegram_editor import edit_video
-                stats=edit_video(
-                    source,out,mode,color,audio_profile,subtitle_style,
-                    str(config.get("hook","")),
-                    float(config.get("video_speed","1.2")),
-                    str(config.get("video_filter","none")),
-                    str(config.get("caption_position","middle")),
-                    str(config.get("font_profile","elegant")),
-                    words,animation,sound,emoji,
-                    str(config.get("hook_position","off")),
-                    quality,delay,
-                    **caption_extras,
-                )
+            def render_version(destination, inserts, revision_folder):
+                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder)
+                if mode in ("my_style", "reference"):
+                    from reference_editor import montage_by_reference
+                    stats=montage_by_reference(
+                        source,None,destination,color=color,
+                        audio_profile=audio_profile,subtitle_style=subtitle_style,
+                        hook=str(config.get("hook","")),
+                        camera_style=str(config.get("camera_style","cinematic_pan")),
+                        speed=float(config.get("video_speed","1.2")),
+                        filter_style=str(config.get("video_filter","none")),
+                        caption_position=str(config.get("caption_position","middle")),
+                        font_profile=str(config.get("font_profile","old_money")),
+                        words_override=words,
+                        caption_animation=animation,
+                        sound_effects=sound,emoji_mode=emoji,
+                        hook_position=str(config.get("hook_position","off")),
+                        quality=quality,subtitle_delay=delay,
+                        **extras,
+                    )
+                else:
+                    from telegram_editor import edit_video
+                    stats=edit_video(
+                        source,destination,mode,color,audio_profile,subtitle_style,
+                        str(config.get("hook","")),
+                        float(config.get("video_speed","1.2")),
+                        str(config.get("video_filter","none")),
+                        str(config.get("caption_position","middle")),
+                        str(config.get("font_profile","elegant")),
+                        words,animation,sound,emoji,
+                        str(config.get("hook_position","off")),
+                        quality,delay,
+                        **extras,
+                    )
+                return stats
+            stats=render_version(out,user_inserts,root/"revision")
             if str(stats.get("filter_applied","none"))!=str(
                 config.get("video_filter","none")
             ):
@@ -786,7 +791,7 @@ def main() -> None:
             if sent and (root/"revision"/"voice.wav").is_file():
                 try:
                     from revision_session import audio_revision_session
-                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки звука доступны: открой чат бота и напиши пожелание."))
+                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки монтажа доступны: открой чат бота и напиши пожелание."), render_version=render_version, source_clips=all_source_clips, inserts=user_inserts)
                 except Exception:
                     LOG.exception("Optional revision session ended; original result remains sent.")
                 finally:

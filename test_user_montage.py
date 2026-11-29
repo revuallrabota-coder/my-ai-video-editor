@@ -118,6 +118,15 @@ class MontageTests(unittest.TestCase):
         from montage_instructions import parse_direction
         self.assertEqual(parse_direction("Второе видео вставь, когда я говорю про цвет, покажи как открываю гель-лак"),(2,"insert","цвет",2.5,0.,"open_bottle"))
         self.assertEqual(parse_direction("Третье видео — продолжение речи")[1],"main")
+    def test_revision_replaces_selected_cutaways(self):
+        from montage_instructions import revision_insert_plan
+        a,b,c=map(Path,["a","b","c"])
+        old=[(b,"авто",2.5,0,None),(c,"авто",2.5,0,None)]
+        self.assertEqual(revision_insert_plan("Убери вставку", [a,b,c],old),[])
+        plan=revision_insert_plan("Убери вставку из второго и третьего видео, сделай несколько вставок с цветами гель-лаков",[a,b,c],old)
+        self.assertEqual([x[0] for x in plan],[b,c])
+        self.assertEqual(sum(x[5] for x in plan),3)
+        self.assertTrue(all(x[4]=="colors" for x in plan))
     def test_auto_insert(self):
         slots,missing=plan_inserts([(Path("a"),"авто",2.5,0)],[(1,1.4,"покажу"),(2,2.4,"вблизи")],8)
         self.assertEqual(slots[0][0],2)

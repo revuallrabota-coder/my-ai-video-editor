@@ -26,7 +26,7 @@ def choose_visual_start(path,label,seconds,duration):
     except (OSError,ValueError,subprocess.SubprocessError):
         return None
 
-def find_scene(path,label,seconds,duration):
+def find_scene(path,label,seconds,duration,count_requested=1):
     import os
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT","25")
     os.environ.setdefault("HF_HUB_ETAG_TIMEOUT","10")
@@ -73,15 +73,32 @@ def find_scene(path,label,seconds,duration):
             logits=100*(image@text.T)
         for row in logits:
             scores.append(float(row[0]-max(row[1:])))
-    best=int(np.argmax(scores))
-    # A frame-ranking model cannot reliably identify a precise action.
-    # Reject uncertain matches rather than pretending the scene was found.
-    if scores[best]<0.5:return None
-    center=(best+.5)*step
-    return max(0.,min(max(0.,duration-seconds),center-seconds*.5))
+    starts=[]
+    for best in np.argsort(scores)[::-1]:
+        if scores[best]<0.5:break
+        center=(best+.5)*step
+        start=max(0.,min(max(0.,duration-seconds),center-seconds*.5))
+        if all(abs(start-old)>=seconds for old in starts):
+            starts.append(start)
+        if len(starts)>=count_requested:break
+    if count_requested==1:return starts[0] if starts else None
+    return starts
 
 if __name__=="__main__":
     try:
-        print(json.dumps({"start":find_scene(sys.argv[1],sys.argv[2],float(sys.argv[3]),float(sys.argv[4]))}))
+        print(json.dumps({"start":find_scene(sys.argv[1],sys.argv[2],float(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]) if len(sys.argv)>5 else 1)}))
     except Exception:
         print(json.dumps({"start":None}))
+
+
+def choose_visual_starts(path,label,seconds,duration,count):
+    if count==1:
+        start=choose_visual_start(path,label,seconds,duration)
+        return [] if start is None else [start]
+    try:
+        result=subprocess.run([sys.executable,__file__,str(path),label,str(seconds),str(duration),str(count)],
+            capture_output=True,text=True,timeout=240,check=True)
+        starts=json.loads(result.stdout).get("start")
+        return [float(s) for s in starts if isinstance(s,(int,float)) and 0<=s<duration] if isinstance(starts,list) else []
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return []

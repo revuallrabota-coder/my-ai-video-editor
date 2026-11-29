@@ -95,15 +95,18 @@ def revise_audio(video,clean,output,edits):
     graph=f"[0:a]aresample=48000, aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*({expression})|val(1)*({expression})'[mixed];[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*(1-({expression}))|val(1)*(1-({expression}))'[voice];[mixed][voice]amix=inputs=2:normalize=0:duration=first[a]"
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(video),"-i",str(clean),"-filter_complex",graph,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)],check=True,timeout=180)
 
-def audio_revision_session(token,owner,original,folder,on_ready=None):
+def audio_revision_session(token,owner,original,folder,on_ready=None,render_version=None,source_clips=(),inserts=()):
     """Keep only this job's local master and clean voice during a short review."""
     from telegram_editor import duration_and_audio
     from telegram_delivery import telegram_copy,send_video_to_telegram
     duration,_=duration_and_audio(original)
     words=json.loads((folder/"words.json").read_text(encoding="utf-8"))
     clean=folder/"voice.wav"
-    prompt=keyboard(token,owner,"✏️ Можно исправить звук в течение 20 минут без повторной загрузки. Напиши «Убери все звуки», «Сделай эффекты тише» или «Убери звук на словах «важная фраза»». Изображение, субтитры и речь сохраню. Если всё нравится, нажми «Всё готово».",
-        [["✏️ Внести правки","Всё готово"],["Убери все звуки","Сделай эффекты тише"]])
+    prompt=keyboard(token,owner,"✏️ Редактирование в течение 20 минут без повторной загрузки. Напиши «Убери вставку», «Сделай несколько вставок из второго и третьего видео с цветами гель-лаков», «Убери все звуки» или «Сделай эффекты тише». Если всё нравится, нажми «Всё готово».",
+        [["✏️ Внести правки","Всё готово"]])
+    current_inserts=list(inserts)
+    current_video=original
+    current_clean=clean
     if on_ready is not None:on_ready()
     edits=[]
     revision=0
@@ -113,12 +116,37 @@ def audio_revision_session(token,owner,original,folder,on_ready=None):
             if s in ("всё готово","все готово","готово","/cancel","отмена"):
                 break
             if s=="✏️ внести правки":
-                send_text(token,owner,"Опиши правку звука обычными словами. Для отдельного момента укажи фразу в кавычках или секунды.")
+                send_text(token,owner,"Опиши правку вставок или звука обычными словами. Для отдельного момента укажи фразу в кавычках или секунды.")
                 continue
             try:
+                from montage_instructions import revision_insert_plan
+                plan=revision_insert_plan(text,source_clips,current_inserts) if render_version else None
+                if plan is not None:
+                    revision+=1
+                    new_folder=folder/f"visual-{revision}"
+                    new_folder.mkdir(exist_ok=True)
+                    new_video=new_folder/"master.mp4"
+                    send_text(token,owner,"🎬 Исправляю видеовставки. Сохраняю подтверждённую речь, титры и настройки.")
+                    stats=render_version(new_video,plan,new_folder)
+                    if not new_video.is_file() or new_video.stat().st_size<1000:
+                        raise RuntimeError("No revised video")
+                    if plan and not stats.get("user_insert_count"):
+                        raise ValueError("Подходящие кадры или фразы не найдены. Предыдущий ролик сохранён.")
+                    new_clean=new_folder/"voice.wav"
+                    final=new_video
+                    if edits:
+                        final=new_folder/"mixed.mp4"
+                        revise_audio(new_video,new_clean,final,edits)
+                    copy=new_folder/"telegram.mp4"
+                    telegram=telegram_copy(final,copy)
+                    send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Вставки из исходников: "+str(stats.get("user_insert_count",0)))
+                    current_video,current_clean,current_inserts=new_video,new_clean,plan
+                    if stats.get("user_insert_missing"):
+                        send_text(token,owner,"⚠️ Не все вставки найдены: "+", ".join(stats["user_insert_missing"])[:300])
+                    continue
                 edit=parse_sound_revision(text,words,duration)
                 if edit is None:
-                    send_text(token,owner,"Пока здесь доступны точечные правки звуковых эффектов. Для изменения картинки или субтитров нужен отдельный режим.")
+                    send_text(token,owner,"Доступны изменения твоих видеовставок и звуковых эффектов. Правки субтитров и других настроек пока не поддерживаются.")
                     continue
                 candidate=edits+[edit]
                 # Limit resources and expression size in a single job.
@@ -127,7 +155,7 @@ def audio_revision_session(token,owner,original,folder,on_ready=None):
                 revised=folder/f"revision-{revision}.mp4"
                 copy=folder/f"telegram-revision-{revision}.mp4"
                 send_text(token,owner,"🎧 Исправляю только звук. Предыдущий ролик остаётся в чате.")
-                revise_audio(original,clean,revised,candidate)
+                revise_audio(current_video,current_clean,revised,candidate)
                 telegram=telegram_copy(revised,copy)
                 send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Видеоряд сохранён; звуковые акценты изменены.")
                 edits=candidate

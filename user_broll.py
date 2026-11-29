@@ -45,14 +45,18 @@ def render_inserts(base,output,specs,words,quality):
     for spec in specs:
         path,phrase,length,source_start=spec[:4]
         visual=spec[4] if len(spec)>4 else None
+        count=max(1,min(6,int(spec[5]))) if len(spec)>5 else 1
+        source_duration,_=duration_and_audio(path)
         if visual:
-            from visual_broll import choose_visual_start
-            source_duration,_=duration_and_audio(path)
-            source_start=choose_visual_start(path,visual,length,source_duration)
-            if source_start is None:
-                visual_missing.append(phrase+" (не найден нужный кадр)")
-                continue
-        prepared.append((path,phrase,length,source_start))
+            from visual_broll import choose_visual_starts
+            starts=choose_visual_starts(path,visual,length,source_duration,count)
+        else:
+            starts=[source_start+i*length for i in range(count)
+                    if source_start+i*length+0.5<=source_duration]
+        if len(starts)<count:
+            visual_missing.append(phrase+f" (подходящих фрагментов {len(starts)} из {count})")
+        for start in starts:
+            prepared.append((path,phrase,length,start))
     slots,missing=plan_inserts(prepared,words,duration)
     missing.extend(visual_missing)
     if not slots:return base,0,missing

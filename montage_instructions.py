@@ -45,3 +45,43 @@ def parse_direction(text):
     length=re.search(r"\b([123](?:[.,]\d)?)\s*секунд",s)
     if length:seconds=min(3.,max(.5,float(length.group(1).replace(",","."))))
     return index,"insert",anchor,seconds,0.,visual
+
+
+def revision_insert_plan(text, clips, existing):
+    """Replace/remove user cutaways without changing the confirmed speech."""
+    s=normalize(text)
+    if not re.search(r"встав|ставк|перебив|нарез",s):
+        return None
+    if re.search(r"звук|музык",s) and not re.search(r"видео|флакон|цвет|кадр|нарез",s):
+        return None
+    remove=bool(re.search(r"убер|удал|убра|без ",s))
+    rebuild=bool(re.search(r"сделай|нареж|замени|добав|покажи|исправ|нов",s))
+    if not remove and not rebuild:
+        return None
+    numbers=set()
+    for i,stem in enumerate(ORDINALS,1):
+        if re.search(r"\b"+stem+r"\w*\b",s):numbers.add(i)
+    for m in re.finditer(r"(?:видео|ролик)\s*№?\s*(\d{1,2})\b",s):numbers.add(int(m.group(1)))
+    if any(i<1 or i>len(clips) for i in numbers):
+        raise ValueError("Указан номер видео, которого нет в проекте.")
+    targets=[clips[i-1] for i in sorted(numbers)]
+    if not targets and rebuild:
+        targets=list(dict.fromkeys(spec[0] for spec in existing)) or list(clips[1:])
+    if not rebuild:
+        return [spec for spec in existing if targets and spec[0] not in targets]
+    if not targets:
+        raise ValueError("Нет дополнительного исходника. Укажи номер видео.")
+    count=3 if re.search(r"несколько|двух.*тр[её]х|2\s*[-–]\s*3|три|трех",s) else 1
+    length=2.5
+    label=visual_label(s)
+    if re.search(r"цвет|оттен|палитр",s):label="colors"
+    quote=re.search(r"[«\"]([^»\"]+)[»\"]",s)
+    anchor=quote.group(1) if quote else "авто"
+    # Each requested clip gets at least one cutaway. Additional ones are split
+    # over the same sources, never taken from the main audio track.
+    count=max(count,len(targets))
+    replacement=[]
+    for n,path in enumerate(targets):
+        number=sum(1 for i in range(count) if i%len(targets)==n)
+        replacement.append((path,anchor,length,0.,label,number))
+    return [spec for spec in existing if spec[0] not in targets]+replacement

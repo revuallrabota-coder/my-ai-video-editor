@@ -1406,10 +1406,10 @@
       byId('montageStageProgress').value=
         Number.isFinite(data.progress_percent)?data.progress_percent:index*11;
       var stageAge=Date.now()-Number(data.updated_at||Date.now());
-      var canRevise=data.stage==='done'&&String(data.stage_label||'').startsWith('Правки звука доступны:')&&stageAge<20*60*1000;
+      var canRevise=data.stage==='done'&&(/^Правки (звука|монтажа) доступны:/.test(String(data.stage_label||'')))&&stageAge<20*60*1000;
       byId('editLastVideoQuick').hidden=!canRevise;
       byId('editLastVideoHint').hidden=!(canRevise||data.stage==='done');
-      byId('editLastVideoHint').textContent=canRevise?'Нажми, чтобы вернуться к правкам звука в чате. Исходники и настройки повторно не нужны. Осталось примерно '+Math.max(1,Math.ceil((20*60*1000-stageAge)/60000))+' мин.':'Сессия правок недоступна или завершена. Отправленный ролик остаётся в чате.';
+      byId('editLastVideoHint').textContent=canRevise?'Нажми, чтобы вернуться к правкам монтажа в чате. Исходники и настройки повторно не нужны. Осталось примерно '+Math.max(1,Math.ceil((20*60*1000-stageAge)/60000))+' мин.':'Сессия правок недоступна или завершена. Отправленный ролик остаётся в чате.';
       var suspicious=data.stalled===true ||
         (stageAge>20*60*1000 && !["done","failed","uploading","review"].includes(data.stage));
       byId('montageStageHint').textContent=
