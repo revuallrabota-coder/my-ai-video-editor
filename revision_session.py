@@ -127,6 +127,8 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
     intro_bounds=None
     awaiting_text=False
     pending_words=None
+    pending_cuts=None
+    confirmed_cuts=[]
     current_inserts=list(inserts)
     current_video=original
     current_clean=clean
@@ -136,44 +138,54 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
     try:
         for text in messages(token,owner,prompt["message_id"],1200):
             s=text.lower().strip()
-            if s in ("всё готово","все готово","готово","/cancel","отмена") and not (awaiting_text and s=="готово"):
+            if s in ("всё готово","все готово","готово","/cancel","отмена") and not awaiting_text:
                 break
-            if awaiting_text and s=="отменить правку текста":
+            if awaiting_text and s in ("отменить правку текста","отмена","/cancel"):
                 awaiting_text=False
                 pending_words=None
+                pending_cuts=None
                 keyboard(token,owner,"Правка текста отменена. Последний ролик сохранён.",[["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
                 continue
             if s=="✏️ внести правки":
                 send_text(token,owner,"Опиши правку: вставки, субтитры, перенос фразы в начало или звук. Для переноса укажи точные слова в кавычках.")
                 continue
             try:
-                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,correct_caption_text
+                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,review_confirmed_edit,explicit_phrase_cut
                 candidate_words=active_words
                 candidate_intro=intro_bounds
+                candidate_cuts=list(confirmed_cuts)
                 structural=False
                 if active_words is not None and render_version:
                     if not awaiting_text and (s=="редактировать текст" or re.search(r"(?:редактир|исправ|поменя).*текст(?:\s|$)|(?:редактир|исправ).*субтитр",s)) and not s.startswith("/fix "):
                         if len(plain_transcript(active_words))>3500:
                             send_text(token,owner,"Длинный текст лучше исправлять командами /fix ошибка=правильно.")
                         else:
-                            send_text(token,owner,"Скопируй текст ниже, исправь ошибки и отправь обратно. Это только субтитры, голос не изменится. После проверки нажми «Применить текст» или напиши «Готово». Текст показан в исходном порядке речи.")
+                            send_text(token,owner,"Скопируй текст ниже и исправь его. Удалённые фразы вырежу из видео, голоса и субтитров. Исправление опечаток меняет только надписи. После проверки нажми «Применить текст». Текст показан в исходном порядке речи.")
                             send_text(token,owner,plain_transcript(active_words))
                             awaiting_text=True
                             pending_words=None
+                            pending_cuts=None
                         continue
-                    if s.startswith("/fix "):
+                    if s.startswith("/cut "):
+                        candidate_words,cut=explicit_phrase_cut(active_words,text[5:])
+                        candidate_cuts.append(cut)
+                        structural=True
+                    elif s.startswith("/fix "):
                         candidate_words=apply_word_fixes(active_words,text[5:])
                         structural=True
                     elif awaiting_text:
-                        if s in ("применить текст","готово"):
+                        if s in ("применить текст","готово","всё готово","все готово"):
                             if pending_words is None:
                                 send_text(token,owner,"Сначала пришли исправленный текст.")
                                 continue
                             candidate_words=pending_words
+                            candidate_cuts+=pending_cuts or []
                             structural=True
                         else:
-                            pending_words=correct_caption_text(active_words,text)
-                            keyboard(token,owner,"✅ Вот последний сохранённый текст субтитров. Проверь и нажми «Применить текст» либо отправь исправления ещё раз.",
+                            pending_words=None
+                            pending_cuts=None
+                            pending_words,pending_cuts=review_confirmed_edit(active_words,text,max(float(w[1]) for w in active_words)+.1)
+                            keyboard(token,owner,f"✅ Вот новый текст. Вырежу из речи и видео фрагментов: {len(pending_cuts)}. Проверь и нажми «Применить текст» либо отправь исправления ещё раз.",
                                      [["Применить текст","Отменить правку текста"]])
                             send_text(token,owner,plain_transcript(pending_words))
                             continue
@@ -189,12 +201,14 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                 from montage_instructions import revision_insert_plan
                 plan=list(current_inserts) if structural else revision_insert_plan(text,source_clips,current_inserts) if render_version else None
                 if plan is not None:
+                    if candidate_cuts!=confirmed_cuts and any(a>.05 or b<duration-.05 for a,b,_ in edits):
+                        raise ValueError("Точечные звуковые правки привязаны к прежнему времени. Сначала убери их; иначе нарезка сместит звук.")
                     revision+=1
                     new_folder=folder/f"visual-{revision}"
                     new_folder.mkdir(exist_ok=True)
                     new_video=new_folder/"master.mp4"
                     send_text(token,owner,"🎬 Переношу фразу или исправляю субтитры. Сохраняю остальные настройки." if structural else "🎬 Исправляю видеовставки. Сохраняю подтверждённую речь, титры и настройки.")
-                    stats=(render_version(new_video,plan,new_folder,revised_words=candidate_words,intro_bounds=candidate_intro)
+                    stats=(render_version(new_video,plan,new_folder,revised_words=candidate_words,intro_bounds=candidate_intro,revised_cuts=candidate_cuts)
                            if active_words is not None else render_version(new_video,plan,new_folder))
                     if not new_video.is_file() or new_video.stat().st_size<1000:
                         raise RuntimeError("No revised video")
@@ -210,8 +224,10 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Вставки из исходников: "+str(stats.get("user_insert_count",0)))
                     current_video,current_clean,current_inserts=new_video,new_clean,plan
                     active_words,intro_bounds=candidate_words,candidate_intro
+                    confirmed_cuts=candidate_cuts
                     awaiting_text=False
                     pending_words=None
+                    pending_cuts=None
                     words=json.loads((new_folder/"words.json").read_text(encoding="utf-8")) if (new_folder/"words.json").is_file() else words
                     duration,_=duration_and_audio(new_video)
                     if structural:

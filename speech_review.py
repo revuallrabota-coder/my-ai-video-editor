@@ -497,3 +497,15 @@ def correct_caption_text(original, corrected):
             raise ValueError("Добавленные отдельно слова не имеют таймкодов. Исправь их вместе с соседней фразой или используй /fix.")
     if not result:raise ValueError("Не осталось субтитров.")
     return result
+
+
+def review_confirmed_edit(original, corrected, duration):
+    """Never accept a shortened transcript while knowingly retaining unclear speech."""
+    warnings=[]
+    words,cuts=review_plain_text(original,corrected,duration,warnings=warnings)
+    if warnings:
+        raise ValueError("Не могу точно определить, что вырезать: "+warnings[0].split(";")[0]+
+                         ". Удали эту фразу отдельно (/cut точная фраза), затем исправь слова.")
+    if plain_transcript(words)!=" ".join(_review_tokens(corrected)):
+        raise ValueError("Исправленный текст не совпал с полученным монтажным планом.")
+    return words,cuts

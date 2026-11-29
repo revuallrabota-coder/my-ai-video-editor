@@ -111,6 +111,21 @@ class MontageTests(unittest.TestCase):
         with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
             words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
         self.assertEqual(plain_transcript(words),"гель лак оттенок")
+    def test_rejected_edit_cannot_launch_old_transcript(self):
+        import process_uploaded_video as p
+        raw=[(.1,.4,"гель"),(.5,.8,"лишнее"),(.9,1.2,"цвет")]
+        def upd(i,text):
+            return {"update_id":i,"message":{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
+        updates=[upd(10,"совсем посторонний"),upd(11,"Готово"),upd(12,"гель цвет"),upd(13,"Готово")]
+        with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
+            words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
+        self.assertEqual(plain_transcript(words),"гель цвет")
+        self.assertEqual(len(cuts),1)
+    def test_ambiguous_shortening_must_not_keep_hidden_speech(self):
+        from speech_review import review_confirmed_edit
+        raw=[(.1,.4,"Девочки"),(.5,.8,"просто"),(.9,1.2,"буквально"),(1.3,1.6,"золото")]
+        with self.assertRaises(ValueError):
+            review_confirmed_edit(raw,"Девочки настоящее золото",2.)
     def test_caption_correction_preserves_original_ranges(self):
         from speech_review import correct_caption_text
         raw=[(.1,.4,"гельлак"),(.5,.8,"цвет")]
@@ -232,19 +247,21 @@ class MontageTests(unittest.TestCase):
             original=folder/"original.mp4"
             original.write_bytes(b"x"*1200)
             (folder/"voice.wav").write_bytes(b"x")
-            raw=[(0.,.4,"гель"),(.5,1.,"лак")]
+            raw=[(0.,.4,"гель"),(.5,1.,"лак"),(1.1,1.4,"лишняя"),(1.5,1.8,"фраза")]
             (folder/"words.json").write_text(json.dumps(raw))
             sources=[Path("a"),Path("b")]
             rendered=[]
-            def render(destination,plan,revision_folder,*,revised_words=None,intro_bounds=None):
-                rendered.append(plain_transcript(revised_words))
+            def render(destination,plan,revision_folder,*,revised_words=None,intro_bounds=None,revised_cuts=()):
+                rendered.append((plain_transcript(revised_words),list(revised_cuts)))
                 destination.write_bytes(b"x"*1200)
                 (revision_folder/"voice.wav").write_bytes(b"x")
                 return {"user_insert_count":len(plan)}
             requests=["Редактировать текст","гель свет","гель цвет","Применить текст","Убери вставку","Всё готово"]
             with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(requests)), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram") as send:
                 audio_revision_session("fake",123,original,folder,render_version=render,source_clips=sources,inserts=[(sources[1],"авто",2.5,0,None)],original_words=raw)
-                self.assertEqual(rendered,["гель цвет","гель цвет"])
+                self.assertEqual([r[0] for r in rendered],["гель цвет","гель цвет"])
+                self.assertEqual(rendered[0][1],rendered[1][1])
+                self.assertTrue(any(a<=1.1 and b>=1.8 for a,b in rendered[0][1]))
                 self.assertEqual(send.call_count,2)
     def test_spoken_clip_and_count(self):
         from montage_instructions import clip_number,requested_insert_count
