@@ -94,31 +94,22 @@ def pick_caption_cues(
     if style not in ("soft","tick","typewriter"):
         raise ValueError("Звуки субтитров: soft, tick или typewriter.")
     from reference_dynamic_captions import phrase_groups
-    min_gap=0.93 if style=="soft" else 0.84
-    last=-10.0
-    cues=[]
-    for index, group in enumerate(phrase_groups(words)):
+    budget=min(limit,3,max(1,math.ceil(duration/25)))
+    important=("ошиб","главн","важн","секрет","покаж","вблизи","результат","консистенц","затек","затёк","спасен","наход","невероят","сравн","поэтому")
+    candidates=[]
+    for group in phrase_groups(words):
         t=float(group[0][0])
-        if t < 0.18 or t > duration-0.30 or t-last < min_gap:
-            continue
-        family=None
-        if style=="soft":
-            # Editorial phrases alternate their placement and size; the sound
-            # changes in the same predictable rhythm, never randomly.
-            family=("air","paper","pop","silk")[index%4]
-            if len(group)>=5:
-                family="air"
-            elif len(group)==1:
-                family="pop"
-            if animation_style=="slide" and index%2==0:
-                family="air"
-            elif animation_style=="pop" and index%2==0:
-                family="pop"
-            elif font_profile=="script" and index%2:
-                family="silk"
-        cues.append((t,family))
-        last=t
-        if len(cues)>=limit:break
+        if t<.18 or t>duration-.30:continue
+        phrase=" ".join(w[2].lower() for w in group)
+        score=sum(2 if k in ("главн","важн","секрет","результат","ошиб","вблизи") else 1 for k in important if k in phrase)
+        if score:candidates.append((score,t))
+    selected=[]
+    for score,t in sorted(candidates,key=lambda x:(-x[0],x[1])):
+        if all(abs(t-prev)>=max(3.,min(12.,duration/3)) for prev in selected):
+            selected.append(t)
+            if len(selected)>=budget:break
+    families=("air","silk","paper")
+    cues=[(t,families[i%3] if style=="soft" else None) for i,t in enumerate(sorted(selected))]
     return cues
 
 
@@ -300,6 +291,7 @@ def apply_effects(
     studio_scene: str = "off",
     insert_source: Path | None = None,
     guide_effect: str = "off",
+    revision_dir=None,
 ) -> dict:
     """Тематические винтажные cutaway, эмодзи, звук, без изменения речи."""
     from telegram_editor import duration_and_audio, media_info, execute
@@ -319,6 +311,12 @@ def apply_effects(
     if caption_position not in ("top", "middle", "bottom"):
         raise ValueError("Неверная позиция эмодзи.")
     duration, has_audio = duration_and_audio(source)
+    if revision_dir is not None and has_audio:
+        import json
+        revision_dir=Path(revision_dir)
+        revision_dir.mkdir(parents=True,exist_ok=True)
+        execute(["ffmpeg","-v","error","-y","-i",str(source),"-map","0:a:0","-c:a","pcm_s16le","-ar","48000",str(revision_dir/"voice.wav")])
+        (revision_dir/"words.json").write_text(json.dumps(list(words),ensure_ascii=False),encoding="utf-8")
     # The subtitle ASS uses 720x1280 coordinates; Full HD output is 1080x1920.
     # Scale emoji placement and size to the ACTUAL video stream dimensions.
     info=media_info(source)
@@ -918,8 +916,9 @@ def apply_effects(
         insert_sfx_count = 0
         sound_output = "0:a:0?"
         track_inputs = ["[0:a:0]"]
-        if sound != "off" and has_audio and cues:
+        if sound != "off" and has_audio and cues and not caption_cues:
             track = folder/"accents.wav"
+            cues=cues[:min(3,max(1,math.ceil(duration/25)))]
             make_sfx_track(track,cues,duration,sound)
             args.extend(["-i",str(track)])
             track_inputs.append(f"[{current_input}:a:0]")
@@ -954,7 +953,7 @@ def apply_effects(
                 track_inputs.append(f"[{current_input}:a:0]")
                 current_input += 1
                 caption_sfx_count = len(caption_cues)
-        if insert_sound=="on" and has_audio and (guide_count or object_count):
+        if insert_sound=="on" and has_audio and (guide_count or object_count) and not caption_cues and not sfx_count and not insert_sfx_count:
             from guide18_fx import GuideCue
             audio=folder/"guide_varied_sfx.wav"
             # User-owned object stickers receive action-matched sounds:
@@ -977,28 +976,20 @@ def apply_effects(
             timed_guides=[]
             for guide in rendered_guide_cues:
                 timed_guides.append(guide)
-                if guide.effect=="pov_carousel_spin":
-                    # Three understated tactile swishes: opening slide and
-                    # both actual page transitions, not one arbitrary tick.
-                    span=guide.end-guide.start
-                    for fraction in (.34,.70):
-                        t=guide.start+span*fraction
-                        timed_guides.append(GuideCue(
-                            "pov_carousel_spin",t,min(guide.end,t+.35),
-                            guide.label
-                        ))
             soundtrack_events=sorted([
                 *timed_guides,
                 *[GuideCue(object_sfx.get(o.concept,"image_cluster_reel"),
                            o.start,o.end,o.concept)
                   for o in rendered_object_cues]
             ],key=lambda item:item.start)
+            soundtrack_events=soundtrack_events[:min(3,max(1,math.ceil(duration/25)))]
             guide_audio(audio,soundtrack_events,duration,style=insert_style)
             args.extend(["-i",str(audio)])
             track_inputs.append(f"[{current_input}:a:0]")
             current_input+=1
-            insert_sfx_count+=guide_count+object_count
-        if insert_sound=="on" and has_audio and studio_insert_count:
+            insert_sfx_count+=len(soundtrack_events)
+        if insert_sound=="on" and has_audio and studio_insert_count and not caption_cues and not sfx_count and not insert_sfx_count:
+            studio_insert_count=min(studio_insert_count,3,max(1,math.ceil(duration/25)))
             uploaded_whoosh=(private_assets.sounds.get("whoosh")
                              if private_assets is not None else None)
             if uploaded_whoosh and uploaded_whoosh.is_file():
@@ -1024,15 +1015,17 @@ def apply_effects(
                 track_inputs.append(f"[{current_input}:a:0]")
                 current_input+=1
                 insert_sfx_count+=studio_insert_count
-        if insert_sound=="on" and has_audio and rendered_vintage:
+        if insert_sound=="on" and has_audio and rendered_vintage and not caption_cues and not sfx_count and not insert_sfx_count:
             track=folder/"vintage_projector_and_film.wav"
+            rendered_vintage=rendered_vintage[:min(3,max(1,math.ceil(duration/25)))]
             make_vintage_sound_track(track, rendered_vintage, duration)
             args.extend(["-i",str(track)])
             track_inputs.append(f"[{current_input}:a:0]")
             current_input+=1
             insert_sfx_count+=len(rendered_vintage)
-        if insert_sound=="on" and has_audio and rendered_retro:
+        if insert_sound=="on" and has_audio and rendered_retro and not caption_cues and not sfx_count and not insert_sfx_count:
             specialized=insert_style in ("old_money","burgundy","pink_tender")
+            rendered_retro=rendered_retro[:min(3,max(1,math.ceil(duration/25)))]
             synthetic=[]
             for j,cue in enumerate(rendered_retro):
                 track=(resolve_mood_asset(insert_style,cue.symbol,"wav")
@@ -1062,7 +1055,7 @@ def apply_effects(
             insert_sfx_count+=len(rendered_retro)
         # Dramatic trailer accents only when explicitly enabled and
         # meaningful; low-volume against the unchanged original speech.
-        if (insert_sound=="on" and has_audio and private_assets is not None
+        if (insert_sound=="on" and has_audio and not caption_cues and not sfx_count and not insert_sfx_count and private_assets is not None
                 and insert_style=="reference_soft"):
             for cue in semantic_cues:
                 if cue.kind not in ("error","compare"):
