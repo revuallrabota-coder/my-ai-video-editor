@@ -123,6 +123,55 @@ class MontageTests(unittest.TestCase):
         a,b=map(Path,["a","b"])
         with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(["Речь 2"])), patch("revision_session.call_api"):
             self.assertEqual(recover_speech_source("fake",123,[a,b],{a}),b)
+    def test_actual_chat_intake_multiple_clips(self):
+        from revision_session import collect_local_roles
+        a,b,c=map(Path,["a","b","c"])
+        messages=["Настроить монтаж видео 2","Нарежь несколько вставок с цветами гель-лаков",
+                  "Настроить монтаж видео 3","Ориентир открытие флаконы","Начать монтаж"]
+        with patch("revision_session.keyboard",return_value={"message_id":1}) as keyboard, patch("revision_session.messages",return_value=iter(messages)), patch("revision_session.call_api"), patch("revision_session.send_text"):
+            mains,inserts=collect_local_roles("fake",123,[a,b,c])
+        self.assertEqual(mains,[a])
+        self.assertEqual([x[0] for x in inserts],[b,c])
+        self.assertEqual(inserts[0][5],3)
+        self.assertEqual(inserts[1][4],"open_bottle")
+        self.assertIn(["Настроить монтаж видео 3"],keyboard.call_args.args[-1])
+    def test_speech_recognition_retries_without_vad(self):
+        import wave
+        import struct
+        from telegram_editor import transcribe_words
+        calls=[]
+        token=types.SimpleNamespace(word="цвет",start=.1,end=.5)
+        segment=types.SimpleNamespace(words=[token],text="цвет",start=.1,end=.5,no_speech_prob=.1,avg_logprob=-.2)
+        def recognize(path,**kwargs):
+            calls.append(kwargs["vad_filter"])
+            return (iter([] if kwargs["vad_filter"] else [segment]),None)
+        module=types.SimpleNamespace(WhisperModel=lambda *a,**k:types.SimpleNamespace(transcribe=recognize))
+        def wav_file(args):
+            with wave.open(str(args[-1]),"wb") as out:
+                out.setnchannels(1);out.setsampwidth(2);out.setframerate(16000)
+                out.writeframes(struct.pack("<h",300)*16000)
+        with patch.dict(sys.modules,{"faster_whisper":module}), patch("telegram_editor.duration_and_audio",return_value=(1.,True)), patch("telegram_editor.execute",side_effect=wav_file):
+            result=transcribe_words(Path("fake.mov"))
+        self.assertEqual(calls,[True,True,False])
+        self.assertEqual(result,[(.1,.5,"цвет")])
+    def test_actual_revision_dispatch(self):
+        from revision_session import audio_revision_session
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            original=folder/"original.mp4"
+            original.write_bytes(b"x"*1200)
+            (folder/"voice.wav").write_bytes(b"x")
+            (folder/"words.json").write_text(json.dumps([[0,1,"цвет"]]))
+            sources=[Path("a"),Path("b")]
+            def render(destination,plan,revision_folder):
+                self.assertEqual(plan,[])
+                destination.write_bytes(b"x"*1200)
+                (revision_folder/"voice.wav").write_bytes(b"x")
+                return {"user_insert_count":0}
+            with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(["Убери вставку","Всё готово"])), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram") as send:
+                audio_revision_session("fake",123,original,folder,render_version=render,source_clips=sources,inserts=[(sources[1],"авто",2.5,0,None)])
+                send.assert_called_once()
     def test_spoken_clip_and_count(self):
         from montage_instructions import clip_number,requested_insert_count
         self.assertEqual(clip_number("Вставка три вблизи"),3)

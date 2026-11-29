@@ -12,7 +12,11 @@ assert.deepEqual([...new Set(requested.filter(id=>!defined.has(id)))],[],
 const pages=[...html.matchAll(/<section class="card page(?: active)?" data-page="(\d+)"/g)]
   .map(m=>Number(m[1]));
 assert.deepEqual(pages,[0,1,2,3],"No redundant mode-selection page");
-assert.match(html,/var names=\['Видео','Шрифты','Эффекты','Итог'\]/);
+assert.match(html,/var names=\['Старт','Шрифты','Эффекты','Итог'\]/);
+const audio=html.match(/<select id="audio">([\s\S]*?)<\/select>/)?.[1];
+assert.ok(audio);
+assert.equal((audio.match(/<option\b/g)||[]).length,1);
+assert.match(audio,/<option value="strong" selected>/);
 const radio=[...html.matchAll(/<input[^>]+name="mode"[^>]*>/g)];
 assert.equal(radio.length,1,"Only one supported end-to-end video workflow");
 assert.match(radio[0][0],/value="Мой стиль"/);

@@ -18,6 +18,8 @@ def plan_inserts(specs,words,duration):
                 anchor=[_retake_key(w) for w in candidate.split()]
                 matches=[i for i in range(len(keys)-len(anchor)+1) if keys[i:i+len(anchor)]==anchor]
                 if matches:break
+            if not matches:
+                matches=[i for i,k in enumerate(keys) if k.startswith(("цвет","оттен","флакон","кист","консистен","гел","лак"))]
         else:
             anchor=[_retake_key(w) for w in phrase.split() if _retake_key(w)]
             matches=[i for i in range(len(keys)-len(anchor)+1) if anchor and keys[i:i+len(anchor)]==anchor]
@@ -28,6 +30,11 @@ def plan_inserts(specs,words,duration):
         if not matches:
             missing.append(phrase);continue
         t=max(0.,float(words[matches[0]][0]))
+        for match in matches:
+            candidate=max(0.,float(words[match][0]))
+            if candidate+length<=duration and all(candidate>=b+1 or candidate+length+1<=a for a,b,*_ in slots):
+                t=candidate
+                break
         # Multiple clips on the same anchor play in sequence, not over each other.
         for a,b,*_ in sorted(slots):
             if t<b and t+length>a:t=b+1 if b+1+length<=duration else b

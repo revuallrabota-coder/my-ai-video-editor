@@ -35,9 +35,9 @@ def parse_direction(text):
     if s.startswith("/") or "https://" in s:return None
     index=clip_number(s)
     if index is None:return None
-    if re.search(r"продолжение (?:речи|разговора)|основн\w* (?:реч|видео)|\bречь\b|оставь целиком",s) and not re.search(r"встав|покажи|ставь|нарез|перебив",s):
+    if re.search(r"продолжение (?:речи|разговора)|основн\w* (?:реч|видео)|\bречь\b|оставь целиком",s) and not re.search(r"встав|покажи|ставь|нарез|нареж|перебив|налож|вырез|выборк",s):
         return index,"main","",2.5,0.,None
-    if not re.search(r"встав|покаж|ставь|поставь|нарез|перебив|добав|открыва|откручива|нанош",s):return None
+    if not re.search(r"встав|покаж|ставь|поставь|нарез|нареж|перебив|добав|открыва|открыти|откручива|нанош|ориентир|налож|вырез",s):return None
     m=re.search(r"(?:когда|в момент,?\s*когда)\s+я\s+(?:говорю|рассказываю|произношу|скажу|сказываю)\s*(?:про|о|об)?\s*(.+?)(?:[,.;]|\s+а\s+|\s+покажи|\s+поставь|\s+я там|$)",s)
     quote=re.search(r"[«\"]([^»\"]{1,120})[»\"]",s)
     anchor=(quote.group(1) if quote else m.group(1).strip() if m else "авто")
@@ -52,9 +52,9 @@ def parse_direction(text):
 def revision_insert_plan(text, clips, existing):
     """Replace/remove user cutaways without changing the confirmed speech."""
     s=normalize(text)
-    if not re.search(r"встав|ставк|перебив|нарез",s):
+    if not re.search(r"встав|ставк|перебив|нарез|нареж",s):
         return None
-    if re.search(r"звук|музык",s) and not re.search(r"видео|флакон|цвет|кадр|нарез",s):
+    if re.search(r"звук|музык",s) and not re.search(r"видео|флакон|цвет|кадр|нарез|нареж",s):
         return None
     remove=bool(re.search(r"убер|удал|убра|без ",s))
     rebuild=bool(re.search(r"сделай|нареж|замени|добав|покажи|исправ|нов",s))

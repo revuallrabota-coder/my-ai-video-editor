@@ -64,10 +64,14 @@ def collect_local_roles(token,owner,clips,names=None):
         index,role,anchor,length,start,visual=direction
         if not 1<=index<=len(clips):send_text(token,owner,"Такого номера видео нет.");continue
         count=requested_insert_count(text)
+        if s.startswith("видео ") and "ориентир" in s and roles.get(index) and count==1:
+            previous=roles[index]
+            count=previous[5] if len(previous)>5 else 1
+            if visual is None:visual=previous[4] if len(previous)>4 else None
         roles[index]=None if role=="main" else (clips[index-1],anchor,length,start,visual,count)
         pending=[i for i in range(2,len(clips)+1) if i not in roles]
         selected=pending[0] if pending else index
-        send_text(token,owner,f"✅ Видео №{index}: "+("продолжение речи" if role=="main" else f"вставок до {count}, по {length:g} сек., ориентир «{anchor}»."))
+        send_text(token,owner,f"✅ Видео №{index}: "+("продолжение речи" if role=="main" else f"вставок до {count}, по {length:g} сек., ориентир «{anchor}».")+(f" Теперь настрой видео №{selected}." if pending else " Можно начать монтаж."))
     raise TimeoutError("Не указано назначение дополнительных видео за 30 минут.")
 
 def parse_sound_revision(text,words,duration):
