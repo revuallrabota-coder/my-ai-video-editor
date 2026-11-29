@@ -346,6 +346,7 @@ def montage_by_reference(
     guide_effect: str = "off",
     repeat_cuts: tuple[tuple[float,float], ...] = (),
     user_inserts=(),
+    revision_dir=None,
 ) -> dict:
     """Монтаж с точной синхронизацией речи, динамичным кадром и титрами."""
     from reels_effects import apply_effects, validate_effects
@@ -473,6 +474,7 @@ def montage_by_reference(
             studio_mode=(talk_scene!="off"),
             studio_scene=talk_scene,
             guide_effect=guide_effect,
+            revision_dir=revision_dir,
             insert_source=(clean_camera if talk_scene!="off" else joined),
         )
     return {
