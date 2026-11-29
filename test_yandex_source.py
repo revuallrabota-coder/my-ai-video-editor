@@ -41,6 +41,21 @@ class YandexTest(unittest.TestCase):
     def test_extract_order_and_duplicates(self):
         self.assertEqual(ys.public_links(A+"\n"+B+"\n"+A),[A,B])
         self.assertEqual(ys.public_links("https://example.org/a"),[])
+    def test_google_links_and_limits(self):
+        from google_drive_source import drive_link,fetch_drive_video,download_host
+        link="https://drive.google.com/file/d/ExampleFileID123/view?usp=sharing"
+        self.assertEqual(drive_link(link),("ExampleFileID123",""))
+        self.assertEqual(ys.public_links(A+" "+link),[A,link])
+        self.assertFalse(drive_link("https://drive.google.com.evil.test/file/d/ExampleFileID123/view"))
+        self.assertFalse(download_host("https://drive.usercontent.google.com.evil.test/download"))
+        s=Session([Response(content=b"x"*4096,headers={"Content-Type":"video/mp4","Content-Length":"4096","Content-Disposition":"attachment; filename=clip.mp4"})])
+        with tempfile.TemporaryDirectory() as tmp:
+            out=fetch_drive_video(link,Path(tmp),s)
+            self.assertEqual(out.stat().st_size,4096)
+        s=Session([Response(headers={"Content-Type":"video/mp4","Content-Length":"3000000001"})])
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError,"3 ГБ"):
+                fetch_drive_video(link,Path(tmp),s)
     def test_hosts(self):
         for host in ["downloader.disk.yandex.ru","downloader.disk.yandex.com",
                      "downloader.dst.yandex.net","vla-storage.storage.yandex.net"]:
