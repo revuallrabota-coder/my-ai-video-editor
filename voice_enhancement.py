@@ -33,7 +33,10 @@ def enhance_source_voice(source: Path):
         padded=root/"speech-padded.wav"
         _run(common+["-i",dry,"-af","apad=pad_dur=0.25","-c:a","pcm_s16le",padded])
         _run([binary,"-D","-a","30","-o",outdir,padded],timeout=1200)
-        cleaned=outdir/padded.name
+        outputs=list(outdir.glob("*.wav"))
+        if len(outputs)!=1:raise RuntimeError("Нейросеть не создала одну очищенную дорожку.")
+        cleaned=root/"neural-pcm.wav"
+        _run(common+["-i",outputs[0],"-c:a","pcm_s16le",cleaned])
         with wave.open(str(cleaned),"rb") as audio:
             if audio.getframerate()!=48000 or audio.getnchannels()!=1 or audio.getnframes()<frames-4800:
                 raise RuntimeError("Нейросеть вернула некорректную длительность звука.")

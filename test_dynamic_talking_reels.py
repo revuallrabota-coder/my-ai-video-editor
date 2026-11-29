@@ -80,8 +80,9 @@ class DynamicReelsTests(unittest.TestCase):
             self.assertTrue(rendered.is_file() and rendered.stat().st_size>5000)
             self.assertGreaterEqual(stats["insert_count"],2)
             self.assertGreaterEqual(stats["kinetic_word_count"],1)
-            self.assertGreaterEqual(stats["insert_sfx_count"],1)
+            self.assertEqual(stats["insert_sfx_count"],0)  # sparse sounds: caption accents take priority
             self.assertGreaterEqual(stats["caption_sfx_count"],1)
+            self.assertLessEqual(stats["caption_sfx_count"],3)
             probe=subprocess.run([
                 "ffprobe","-v","quiet",
                 "-show_entries","stream=codec_type,width,height",

@@ -247,7 +247,7 @@ class MontageTests(unittest.TestCase):
             original=folder/"original.mp4"
             original.write_bytes(b"x"*1200)
             (folder/"voice.wav").write_bytes(b"x")
-            raw=[(0.,.4,"гель"),(.5,1.,"лак"),(1.1,1.4,"лишняя"),(1.5,1.8,"фраза")]
+            raw=[(0.,.4,"гель"),(.5,1.,"лак"),(1.1,1.4,"лишняя"),(1.5,1.8,"фраза"),(2.,2.4,"цвет")]
             (folder/"words.json").write_text(json.dumps(raw))
             sources=[Path("a"),Path("b")]
             rendered=[]
@@ -256,10 +256,10 @@ class MontageTests(unittest.TestCase):
                 destination.write_bytes(b"x"*1200)
                 (revision_folder/"voice.wav").write_bytes(b"x")
                 return {"user_insert_count":len(plan)}
-            requests=["Редактировать текст","гель свет","гель цвет","Применить текст","Убери вставку","Всё готово"]
+            requests=["Редактировать текст","гель лак цвет","гель лак цвет.","Применить текст","Убери вставку","Всё готово"]
             with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(requests)), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram") as send:
                 audio_revision_session("fake",123,original,folder,render_version=render,source_clips=sources,inserts=[(sources[1],"авто",2.5,0,None)],original_words=raw)
-                self.assertEqual([r[0] for r in rendered],["гель цвет","гель цвет"])
+                self.assertEqual([r[0] for r in rendered],["гель лак цвет.","гель лак цвет."])
                 self.assertEqual(rendered[0][1],rendered[1][1])
                 self.assertTrue(any(a<=1.1 and b>=1.8 for a,b in rendered[0][1]))
                 self.assertEqual(send.call_count,2)

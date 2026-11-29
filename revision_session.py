@@ -169,6 +169,8 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     if s.startswith("/cut "):
                         candidate_words,cut=explicit_phrase_cut(active_words,text[5:])
                         candidate_cuts.append(cut)
+                        if candidate_intro and cut[0]<candidate_intro[1] and cut[1]>candidate_intro[0]:
+                            candidate_intro=None
                         structural=True
                     elif s.startswith("/fix "):
                         candidate_words=apply_word_fixes(active_words,text[5:])
@@ -180,6 +182,8 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                                 continue
                             candidate_words=pending_words
                             candidate_cuts+=pending_cuts or []
+                            if candidate_intro and any(a<candidate_intro[1] and b>candidate_intro[0] for a,b in (pending_cuts or [])):
+                                candidate_intro=None
                             structural=True
                         else:
                             pending_words=None
