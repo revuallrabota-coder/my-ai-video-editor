@@ -95,7 +95,7 @@ def revise_audio(video,clean,output,edits):
     graph=f"[0:a]aresample=48000, aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*({expression})|val(1)*({expression})'[mixed];[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*(1-({expression}))|val(1)*(1-({expression}))'[voice];[mixed][voice]amix=inputs=2:normalize=0:duration=first[a]"
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(video),"-i",str(clean),"-filter_complex",graph,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)],check=True,timeout=180)
 
-def audio_revision_session(token,owner,original,folder):
+def audio_revision_session(token,owner,original,folder,on_ready=None):
     """Keep only this job's local master and clean voice during a short review."""
     from telegram_editor import duration_and_audio
     from telegram_delivery import telegram_copy,send_video_to_telegram
@@ -104,6 +104,7 @@ def audio_revision_session(token,owner,original,folder):
     clean=folder/"voice.wav"
     prompt=keyboard(token,owner,"✏️ Можно исправить звук в течение 20 минут без повторной загрузки. Напиши «Убери все звуки», «Сделай эффекты тише» или «Убери звук на словах «важная фраза»». Изображение, субтитры и речь сохраню. Если всё нравится, нажми «Всё готово».",
         [["✏️ Внести правки","Всё готово"],["Убери все звуки","Сделай эффекты тише"]])
+    if on_ready is not None:on_ready()
     edits=[]
     revision=0
     try:
