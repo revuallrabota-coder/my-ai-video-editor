@@ -118,6 +118,11 @@ class MontageTests(unittest.TestCase):
         from montage_instructions import parse_direction
         self.assertEqual(parse_direction("Второе видео вставь, когда я говорю про цвет, покажи как открываю гель-лак"),(2,"insert","цвет",2.5,0.,"open_bottle"))
         self.assertEqual(parse_direction("Третье видео — продолжение речи")[1],"main")
+    def test_recover_speech_source(self):
+        from revision_session import recover_speech_source
+        a,b=map(Path,["a","b"])
+        with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(["Речь 2"])), patch("revision_session.call_api"):
+            self.assertEqual(recover_speech_source("fake",123,[a,b],{a}),b)
     def test_spoken_clip_and_count(self):
         from montage_instructions import clip_number,requested_insert_count
         self.assertEqual(clip_number("Вставка три вблизи"),3)

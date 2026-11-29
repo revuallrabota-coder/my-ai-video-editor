@@ -27,9 +27,9 @@ def collect_local_roles(token,owner,clips,names=None):
     roles={1:None}
     listing="\n".join(f"{i}. {names[i-1] if names and i<=len(names) else p.name}" for i,p in enumerate(clips,1))
     selected=2
-    prompt=keyboard(token,owner,"🎞️ Исходники получены. Первое видео — основная речь.\n"+listing+
+    prompt=keyboard(token,owner,"🎞️ Исходники получены. По умолчанию первое видео — основная речь. Если речь в другом файле, назначь его основным, а первое — вставкой.\n"+listing+
         "\nОпиши, что сделать с каждым дополнительным видео. Например: «Второе видео вставь после слов «покажу вблизи», покажи открытые флаконы». Или «Второе видео — продолжение речи».",
-        [[f"Настроить монтаж видео {i}"] for i in range(2,len(clips)+1)]+[["Начать монтаж","Отмена"]])
+        [[f"Настроить монтаж видео {i}"] for i in range(1,len(clips)+1)]+[["Начать монтаж","Отмена"]])
     for text in messages(token,owner,prompt["message_id"],1800):
         s=text.lower().strip()
         if s in ("отмена","/cancel"):raise ValueError("Монтаж отменён.")
@@ -179,3 +179,21 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                 send_text(token,owner,str(exc)[:180] if isinstance(exc,ValueError) else "Не удалось отправить правку. Предыдущая версия не изменена.")
     finally:
         call_api(token,"sendMessage",{"chat_id":owner,"text":"✅ Редактирование завершено. Все отправленные версии остались в чате.","reply_markup":'{"remove_keyboard":true}'})
+
+
+def recover_speech_source(token,owner,clips,attempted,names=None):
+    """Let the owner choose a different source while the originals still exist."""
+    candidates=[(i,p) for i,p in enumerate(clips,1) if p not in attempted]
+    if not candidates:return None
+    listing="\n".join(f"{i}. {names[i-1] if names and i<=len(names) else p.name}" for i,p in candidates)
+    prompt=keyboard(token,owner,"⚠️ В выбранной основной дорожке не удалось распознать речь даже повторно. Исходники ещё на сервере. Выбери видео, где ты говоришь. Прежнее основное видео не будет включено в речь.\n"+listing,
+                    [[f"Речь {i}"] for i,_ in candidates]+[["Отмена"]])
+    for text in messages(token,owner,prompt["message_id"],600):
+        if text.lower() in ("отмена","/cancel"):return None
+        index=clip_number(text)
+        for i,path in candidates:
+            if i==index:
+                call_api(token,"sendMessage",{"chat_id":owner,"text":f"✅ Проверяю речь в видео №{i}.","reply_markup":'{"remove_keyboard":true}'})
+                return path
+        send_text(token,owner,"Выбери один из предложенных файлов кнопкой «Речь».")
+    return None

@@ -506,7 +506,7 @@ def main() -> None:
             if not 0 < seconds <= 600:
                 raise ValueError("Видео должно быть не длиннее 10 минут.")
             if not audio and mode!="cuts":
-                raise ValueError("В видео отсутствует речь / звуковая дорожка.")
+                send_text(token,owner,"⚠️ В выбранном основном видео нет звуковой дорожки. Проверю возможность выбрать другой исходник.")
             delay=float(config.get("subtitle_delay",0.0))
             repeat_cuts=()
             if mode=="cuts":
@@ -524,7 +524,22 @@ def main() -> None:
                 recognition_model="medium" if seconds<=35 else "small"
                 words=transcribe_words(
                     source,model_size=recognition_model,language="ru"
-                )
+                ) if audio else []
+                attempted=set(clips)
+                while not words and any(p not in attempted for p in all_source_clips):
+                    from revision_session import recover_speech_source
+                    stage("waiting_telegram","Не найдена речь. Выбери другое основное видео из загруженных.")
+                    alternative=recover_speech_source(token,owner,all_source_clips,attempted,
+                        [f.get("name","") for f in metadata.get("files",[])])
+                    if alternative is None:break
+                    attempted.add(alternative)
+                    clips=[alternative]
+                    user_inserts=[spec for spec in user_inserts if spec[0]!=alternative]
+                    seconds,audio=join_clips(clips,source,quality=str(config.get("export_quality","high")))
+                    stage("transcribing","Повторно распознаю речь выбранного исходника.")
+                    words=transcribe_words(source,model_size="medium" if seconds<=35 else "small",language="ru") if audio else []
+                if not words:
+                    raise ValueError("Не удалось распознать речь ни в выбранной дорожке, ни повторным способом. Убедись, что основное видео содержит слышимый голос.")
                 if mode!="captions":
                     from speech_review import plan_speech_repeats
                     words,repeat_cuts=plan_speech_repeats(words)

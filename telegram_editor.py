@@ -431,26 +431,52 @@ def transcribe_words(
         ])
         LOG.info("Whisper %s, язык=%s: распознавание речи", model_size, language)
         model = load_model(model_size)
-        segments, info = model.transcribe(
-            str(cleaned),
-            language=None if language == "auto" else language,
-            beam_size=5,
-            best_of=5,
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 450},
-            word_timestamps=True,
-            condition_on_previous_text=False,
-            no_speech_threshold=0.6,
-        )
-        result: list[tuple[float, float, str]] = []
-        for segment in segments:
-            if segment.words:
-                for token in segment.words:
-                    word = clean_ass_text(token.word)
-                    if word and token.end > token.start:
-                        result.append((float(token.start),float(token.end),word))
-            elif segment.text.strip():
-                result.append((float(segment.start),float(segment.end),clean_ass_text(segment.text)))
+        def recognize(path, vad):
+            segments, _ = model.transcribe(
+                str(path), language=None if language == "auto" else language,
+                beam_size=5, best_of=5, vad_filter=vad,
+                **({"vad_parameters":{"min_silence_duration_ms":450}} if vad else {}),
+                word_timestamps=True, condition_on_previous_text=False,
+                no_speech_threshold=0.6,
+            )
+            result=[]
+            for segment in segments:
+                if not vad and getattr(segment,"no_speech_prob",0)>0.6 and getattr(segment,"avg_logprob",-1)<-0.8:
+                    continue
+                if segment.words:
+                    for token in segment.words:
+                        word=clean_ass_text(token.word)
+                        if word and token.end>token.start:
+                            result.append((float(token.start),float(token.end),word))
+                elif segment.text.strip() and segment.end>segment.start:
+                    result.append((float(segment.start),float(segment.end),clean_ass_text(segment.text)))
+            return result
+        result=recognize(cleaned,True)
+        if not result:
+            # Do not let an over-aggressive denoiser or speech detector
+            # discard a quiet original. Use an unfiltered, gain-adjusted copy
+            # for recognition only; never fabricate captions for digital silence.
+            import wave
+            import numpy as np
+            raw=Path(tmp)/"original-speech.wav"
+            execute(["ffmpeg","-v","error","-y","-i",str(video_path),
+                     "-vn","-ac","1","-ar","16000","-c:a","pcm_s16le",str(raw)])
+            with wave.open(str(raw),"rb") as wav:
+                samples=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2").astype(np.float32)
+            peak=float(np.max(np.abs(samples))) if len(samples) else 0.
+            LOG.info("Speech fallback: original audio peak %.1f / 32768",peak)
+            if peak>=32:
+                gain=min(20.,max(1.,16000./peak))
+                fallback=raw
+                if gain>1.05:
+                    fallback=Path(tmp)/"amplified.wav"
+                    execute(["ffmpeg","-v","error","-y","-i",str(raw),
+                             "-af",f"volume={gain:.4f}","-c:a","pcm_s16le",str(fallback)])
+                LOG.info("Speech fallback: unfiltered audio, gain %.2f, VAD on",gain)
+                result=recognize(fallback,True)
+                if not result:
+                    LOG.info("Speech fallback: VAD off; transcript requires review")
+                    result=recognize(fallback,False)
         # Убираем явные дубли по почти одинаковым временным отметкам.
         deduplicated = []
         for item in result:
