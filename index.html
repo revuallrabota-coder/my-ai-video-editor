@@ -111,7 +111,7 @@
       <div class="logo">🎬</div>
       <div><h1>Мой AI Монтажёр</h1><div class="tiny">Твои видео. Твой стиль.</div></div>
     </div>
-    <span class="tiny">Reels Studio · 29.11-R19</span>
+    <span class="tiny">Reels Studio · 29.11-R20</span>
   </div>
   <section id="projectStatusCard" class="card" style="margin-bottom:16px" hidden aria-label="Статус последнего монтажа">
     <h3 style="margin-top:0">📍 Статус последнего монтажа</h3>
@@ -425,7 +425,13 @@
       <p class="note">Сохрани оформление и пришли в чат бота ссылки на 1–12 видео с Яндекс или Google Диска. Можно смешивать ссылки. До 3 ГБ и 10 минут суммарно. Опиши обычными словами, что показать из второго видео и на какой фразе. Затем «Начать монтаж». Бот пришлёт текст: убери лишние слова, отправь обычным сообщением или напиши «Готово».</p>
       <button class="btn primary" id="sendViaYandex" type="button" style="width:100%;margin-top:12px">☁️ Отправить через Яндекс Диск</button>
       <button class="btn secondary" id="sendViaGoogle" type="button" style="width:100%;margin-top:8px">☁️ Отправить через Google Диск (до 3 ГБ)</button>
-      <button class="btn secondary" id="upload50Button" type="button" style="width:100%;margin-top:8px">📁 Загрузить прямо с телефона (до 3 ГБ)</button>
+      <button class="btn secondary" id="upload50Button" type="button" style="width:100%;margin-top:8px">📁 Выбрать видео с телефона (до 3 ГБ)</button>
+      <input type="file" id="finalVideoPicker" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple hidden>
+      <div id="finalVideoSelection" hidden style="margin-top:8px">
+        <p class="mini" id="finalVideoInfo" role="status"></p>
+        <button class="btn secondary" id="replaceFinalVideos" type="button" style="width:100%;margin-top:4px">Выбрать другие видео</button>
+        <button class="btn secondary" id="addFinalVideos" type="button" style="width:100%;margin-top:4px">＋ Добавить ещё видео</button>
+      </div>
       <p class="mini" id="telegramDirectStatus" role="status" aria-live="polite">Нажми кнопку, чтобы сохранить настройки. Окно останется открытым.</p>
       <div id="yandexNextSteps" hidden style="margin-top:12px">
         <p class="note"><strong>1.</strong> Открой Яндекс или Google Диск и загрузи нужные видео. <strong>2.</strong> Включи доступ по ссылке и скопируй ссылки на отдельные видео. <strong>3.</strong> Вернись в чат бота. Пришли ссылки, укажи роль дополнительных роликов и напиши «Начать монтаж». Сервер может ещё запускаться.</p>
@@ -443,7 +449,7 @@
       <details id="advancedUploadOptions" style="margin-top:16px">
         <summary style="cursor:pointer;font-weight:650">Запасная загрузка и настройки</summary>
         <p class="note">Cloudflare нужен только для управления заданием Яндекс Диска. Здесь можно загрузить несколько видео или свои ZIP и фото напрямую, если требуется.</p>
-      <p class="note">Для прямой загрузки выбери исходники на первом экране. Через VPN она может идти медленнее, чем облачная ссылка.</p>
+      <p class="note">Выбирай исходники прямо на последнем экране. Через VPN загрузка может идти медленнее, чем облачная ссылка.</p>
         <div hidden aria-hidden="true">
       <button class="btn secondary" id="sendViaTelegram" type="button" style="width:100%;margin-top:12px">✈️ Отправить видео через Telegram</button>
         </div>
@@ -621,6 +627,7 @@
       var s=getSettings();var summary=byId('summary');summary.replaceChildren();
       [['Исходники',s.videoFiles.length?(s.videoFiles.length+' шт. · '+fmtBytes(s.videoFiles.reduce(function(n,f){return n+f.sizeBytes},0))):'не выбраны'],['Название сверху',s.topTitleMode==='off'?'нет':s.topTitle|| (s.topTitleMode==='auto'?'автоматически':'не указано')],['ZIP-эффекты',s.effectPacks.length+' пакета'] ,['Формат',s.ratio],['Режим',s.mode],['Стиль субтитров',s.subtitleStyle==='reference_dynamic'?'Референс: живые слова':s.subtitleStyle==='signature'?'Розовый':s.subtitleStyle==='contrast'?'Красный контраст':'Классический'],['Шрифт',s.largeFont+' / '+s.smallFont],['Цвет',s.subtitleColor],['Положение',s.captionPosition],['Текст относительно человека',s.subjectLayout==='behind'?'за человеком':s.subjectLayout==='beside'?'рядом с человеком':'обычно'],['Готовый стиль',selectedText('reelsPreset')],['Звуковое оформление',selectedText('soundDesign')],['Выбор эффектов',s.guideEffect==='auto'?'Автоматически по смыслу':s.guideEffect==='off'?'Без дополнительных приёмов':s.guideEffect.startsWith('multi:')?'Мои '+s.guideEffect.slice(6).split(',').length+' приёмов':'Ручная настройка'],['Камера',s.camera],['Звук',s.audio],['Цветокоррекция',s.filter==='Без фильтра, сохранять натуральные цвета'?'Натуральные цвета':s.filter+' (по эстетике)'],['Скорость','×'+s.speed],['Удаление пауз',s.pauseRemoval],['Качество',s.exportQuality==='high'?'Full HD 1080×1920':'720×1280']].forEach(function(item){summary.append(row(item[0],item[1]))});
     }
+    refreshFinalSelection();
     window.scrollTo({top:0,behavior:'instant'});
   }
   function renderSelectedClips(){
@@ -677,7 +684,40 @@
       }
     });
     updateSample();
+    refreshFinalSelection();
   }
+  function refreshFinalSelection(){
+    var count=selectedClips.length,total=selectedClips.reduce(function(n,f){return n+f.size},0);
+    var over=count>12||total>3000000000;
+    byId('finalVideoSelection').hidden=!count;
+    byId('finalVideoInfo').textContent=count
+      ? count+' видео · '+fmtBytes(total)+'\n'+selectedClips.map(function(f,i){return (i+1)+'. '+f.name}).join('\n')+(over?'\n⚠️ Не больше 12 видео и 3 ГБ. Выбери меньший объём.':'')
+      : '';
+    byId('finalVideoInfo').style.whiteSpace='pre-line';
+    if(!byId('upload50Button').disabled)byId('upload50Button').textContent=count
+      ? '📤 Загрузить '+count+' видео и начать монтаж'
+      : '📁 Выбрать видео с телефона (до 3 ГБ)';
+    if(current===3&&byId('summary').firstElementChild){
+      var value=byId('summary').firstElementChild.querySelector('strong');
+      if(value)value.textContent=count?count+' шт. · '+fmtBytes(total):'не выбраны';
+    }
+  }
+  var finalPickerAdds=false;
+  function openFinalPicker(add){
+    if(byId('upload50Button').disabled||byId('sendViaYandex').disabled||byId('sendViaGoogle').disabled)return;
+    finalPickerAdds=add;
+    var picker=byId('finalVideoPicker');
+    picker.value='';
+    picker.click();
+  }
+  byId('replaceFinalVideos').addEventListener('click',function(){openFinalPicker(false)});
+  byId('addFinalVideos').addEventListener('click',function(){openFinalPicker(true)});
+  byId('finalVideoPicker').addEventListener('change',function(){
+    if(!this.files.length||byId('upload50Button').disabled)return;
+    appendClips(this.files,!finalPickerAdds);
+    byId('upload50Status').textContent='Проверь выбранные видео и нажми «Загрузить». Все настройки сохранены.';
+    this.value='';
+  });
   function appendClips(files,replacePrevious){
     if(replacePrevious)selectedClips=[];
     selectedClips.push.apply(selectedClips,Array.from(files));
@@ -1594,14 +1634,17 @@
     var status=byId('upload50Status');
     var progress=byId('upload50Progress');
     if(btn.disabled)return;
+    if(!selectedClips.length&&!resumeProject){openFinalPicker(false);return;}
     btn.disabled=true;
+    byId('replaceFinalVideos').disabled=true;
+    byId('addFinalVideos').disabled=true;
     byId('resumePendingUpload').hidden=true;
     try{
       var url=connectedWorkerURL();
       var auth=telegramProof();
       var videos=selectedClips.slice();
       if(videos.length<1 || videos.length>12)
-        throw new Error('Выбери от 1 до 12 видео на первом экране.');
+        throw new Error('Выбери от 1 до 12 видео кнопкой на этом экране.');
       if(ratio!=='9:16')throw new Error('Для Reels выбери вертикальный формат 9:16.');
 
       var requestedResume=resumeProject;
@@ -1958,7 +2001,7 @@
     }catch(err){
       status.textContent='⚠️ '+(err.message||err);
     }finally{
-      btn.disabled=false;
+      btn.disabled=false;byId('replaceFinalVideos').disabled=false;byId('addFinalVideos').disabled=false;refreshFinalSelection();
       refreshProjectStatus();
     }
   });
