@@ -473,3 +473,27 @@ def move_ranges_first(ranges, bounds):
         if end>b:rest.append(cls(b,end))
     if not first:raise ValueError("Эта фраза уже удалена из монтажа.")
     return first+rest
+
+
+def correct_caption_text(original, corrected):
+    """Edit caption spelling and word segmentation without changing speech cuts."""
+    tokens=_review_tokens(corrected)
+    if not original or not tokens:raise ValueError("Текст субтитров не может быть пустым.")
+    if len(corrected)>6000 or len(tokens)>1000:raise ValueError("Слишком длинный текст субтитров.")
+    a=[_normal(w[2]).replace("ё","е") for w in original]
+    b=[_normal(w).replace("ё","е") for w in tokens]
+    result=[]
+    for tag,i,j,k,l in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+        if tag=="equal":
+            result.extend((original[i+t][0],original[i+t][1],tokens[k+t]) for t in range(l-k))
+        elif tag=="replace":
+            left,right=float(original[i][0]),float(original[j-1][1])
+            if right<=left:raise ValueError("Не удалось сопоставить исправление с речью.")
+            step=(right-left)/(l-k)
+            result.extend((left+t*step,left+(t+1)*step,tokens[k+t]) for t in range(l-k))
+        elif tag=="delete":
+            continue
+        elif tag=="insert":
+            raise ValueError("Добавленные отдельно слова не имеют таймкодов. Исправь их вместе с соседней фразой или используй /fix.")
+    if not result:raise ValueError("Не осталось субтитров.")
+    return result

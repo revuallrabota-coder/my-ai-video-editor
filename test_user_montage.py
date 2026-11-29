@@ -96,11 +96,29 @@ class MontageTests(unittest.TestCase):
         import process_uploaded_video as p
         raw=[(.1,.4,"покажу"),(.5,.8,"лишнее"),(.9,1.2,"цвет")]
         updates=[{"update_id":10,"message":{"message_id":5,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"покажу цвет"}}]
+        updates.append({"update_id":11,"message":{"message_id":6,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"Готово"}})
         with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
             words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
         self.assertEqual(plain_transcript(words),"покажу цвет")
         self.assertEqual(len(cuts),1)
 
+    def test_last_corrected_transcript_is_used(self):
+        import process_uploaded_video as p
+        raw=[(.1,.4,"гель"),(.5,.8,"лак"),(.9,1.2,"цвет")]
+        def upd(i,text,kind="message"):
+            return {"update_id":i,kind:{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
+        updates=[upd(10,"гель лак свет"),upd(11,"гель лак оттенок","edited_message"),upd(12,"Готово")]
+        with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
+            words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
+        self.assertEqual(plain_transcript(words),"гель лак оттенок")
+    def test_caption_correction_preserves_original_ranges(self):
+        from speech_review import correct_caption_text
+        raw=[(.1,.4,"гельлак"),(.5,.8,"цвет")]
+        fixed=correct_caption_text(raw,"гель лак оттенок")
+        self.assertEqual(plain_transcript(fixed),"гель лак оттенок")
+        self.assertAlmostEqual(fixed[0][0],.1)
+        self.assertAlmostEqual(fixed[-1][1],.8)
+        self.assertEqual(plain_transcript(raw),"гельлак цвет")
     def test_explicit_cut(self):
         w,c=explicit_phrase_cut([(0,.4,"цвет"),(.5,.8,"нет"),(.9,1.2,"нет"),(3.,3.4,"покажу")],"нет нет")
         self.assertEqual(plain_transcript(w),"цвет покажу")

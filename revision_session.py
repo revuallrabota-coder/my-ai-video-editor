@@ -126,6 +126,7 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
     active_words=list(original_words) if original_words is not None else None
     intro_bounds=None
     awaiting_text=False
+    pending_words=None
     current_inserts=list(inserts)
     current_video=original
     current_clean=clean
@@ -135,13 +136,18 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
     try:
         for text in messages(token,owner,prompt["message_id"],1200):
             s=text.lower().strip()
-            if s in ("всё готово","все готово","готово","/cancel","отмена"):
+            if s in ("всё готово","все готово","готово","/cancel","отмена") and not (awaiting_text and s=="готово"):
                 break
+            if awaiting_text and s=="отменить правку текста":
+                awaiting_text=False
+                pending_words=None
+                keyboard(token,owner,"Правка текста отменена. Последний ролик сохранён.",[["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
+                continue
             if s=="✏️ внести правки":
                 send_text(token,owner,"Опиши правку: вставки, субтитры, перенос фразы в начало или звук. Для переноса укажи точные слова в кавычках.")
                 continue
             try:
-                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds
+                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,correct_caption_text
                 candidate_words=active_words
                 candidate_intro=intro_bounds
                 structural=False
@@ -150,19 +156,27 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                         if len(plain_transcript(active_words))>3500:
                             send_text(token,owner,"Длинный текст лучше исправлять командами /fix ошибка=правильно.")
                         else:
-                            send_text(token,owner,"Скопируй текст ниже, исправь слова, сохрани их количество и отправь обратно. Это исправит только субтитры. Для отдельных слов можно написать /fix ошибка=правильно.")
+                            send_text(token,owner,"Скопируй текст ниже, исправь ошибки и отправь обратно. Это только субтитры, голос не изменится. После проверки нажми «Применить текст» или напиши «Готово». Текст показан в исходном порядке речи.")
                             send_text(token,owner,plain_transcript(active_words))
                             awaiting_text=True
+                            pending_words=None
                         continue
                     if s.startswith("/fix "):
                         candidate_words=apply_word_fixes(active_words,text[5:])
                         structural=True
                     elif awaiting_text:
-                        tokens=text.split()
-                        if len(tokens)!=len(active_words):
-                            raise ValueError("Для исправления только субтитров сохрани количество слов. Или используй /fix ошибка=правильно.")
-                        candidate_words=[(a,b,w) for (a,b,_),w in zip(active_words,tokens)]
-                        structural=True
+                        if s in ("применить текст","готово"):
+                            if pending_words is None:
+                                send_text(token,owner,"Сначала пришли исправленный текст.")
+                                continue
+                            candidate_words=pending_words
+                            structural=True
+                        else:
+                            pending_words=correct_caption_text(active_words,text)
+                            keyboard(token,owner,"✅ Вот последний сохранённый текст субтитров. Проверь и нажми «Применить текст» либо отправь исправления ещё раз.",
+                                     [["Применить текст","Отменить правку текста"]])
+                            send_text(token,owner,plain_transcript(pending_words))
+                            continue
                     elif re.search(r"перенес|перенос|перенеси|поставь|сделай|сделать|вынеси",s) and re.search(r"начал|первые секунд|вступлен",s):
                         match=re.search(r'[«"]([^»"]+)[»"]',text)
                         if not match:
@@ -197,8 +211,11 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     current_video,current_clean,current_inserts=new_video,new_clean,plan
                     active_words,intro_bounds=candidate_words,candidate_intro
                     awaiting_text=False
+                    pending_words=None
                     words=json.loads((new_folder/"words.json").read_text(encoding="utf-8")) if (new_folder/"words.json").is_file() else words
                     duration,_=duration_and_audio(new_video)
+                    if structural:
+                        keyboard(token,owner,"✅ Правка отправлена. Можно снова исправить текст или изменить монтаж.",[["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
                     if stats.get("user_insert_missing"):
                         send_text(token,owner,"⚠️ Не все вставки найдены: "+", ".join(stats["user_insert_missing"])[:300])
                     continue

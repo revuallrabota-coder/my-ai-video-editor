@@ -693,6 +693,7 @@ def edit_video(
     user_inserts=(),
     revision_dir=None,
     intro_bounds=None,
+    caption_words_override=None,
 ) -> dict:
     from reels_effects import apply_effects, validate_effects
     from speech_review import map_words_to_ranges, shift_word_timestamps
@@ -722,7 +723,7 @@ def edit_video(
             quality=quality, intermediate=True,
         )
         words = (
-            map_words_to_ranges(words_override, ranges, speed)
+            map_words_to_ranges(caption_words_override if caption_words_override is not None else words_override, ranges, speed)
             if words_override is not None else
             (transcribe_words(work) if has_audio and mode != "cuts" else [])
         )

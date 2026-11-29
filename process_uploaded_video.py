@@ -285,9 +285,11 @@ def wait_for_transcript_review(
         "Удалённая речь исчезнет из видео и звука, не только из субтитров. Команды не нужны. "
         +("Текст длинный: ответь на конкретную часть её исправленным текстом. Когда всё проверишь, напиши «Готово». "
            "Неисправленные части останутся без изменений." if multiple else
-          "Если всё верно, просто напиши «Готово». Отправленный исправленный текст сразу запускает монтаж."))
+          "Исправленный текст сначала покажу для проверки. Когда он правильный, напиши «Готово». До этого монтаж не начнётся."))
     part_ids={}
     edited={}
+    accepted_words=list(raw_words)
+    accepted_cuts=[]
     for i,part in enumerate(parts):
         if multiple:send_text(token,chat_id,f"Часть {i+1} из {len(parts)}")
         message=call_api(token,"sendMessage",{"chat_id":chat_id,"text":plain_transcript(part)})
@@ -295,11 +297,11 @@ def wait_for_transcript_review(
     min_id=min(part_ids)
     deadline=time.monotonic()+900
     while time.monotonic()<deadline:
-        args={"limit":20,"timeout":15,"allowed_updates":'["message"]'}
+        args={"limit":20,"timeout":15,"allowed_updates":'["message","edited_message"]'}
         if offset is not None:args["offset"]=offset
         for update in call_api(token,"getUpdates",args,timeout=35):
             offset=update["update_id"]+1
-            message=update.get("message",{})
+            message=update.get("message") or update.get("edited_message") or {}
             if (message.get("from",{}).get("id")!=chat_id or
                 message.get("chat",{}).get("type")!="private" or
                 message.get("chat",{}).get("id")!=chat_id or
@@ -316,7 +318,7 @@ def wait_for_transcript_review(
                         w,c=edited.get(i,(part,[]))
                         merged.extend(w);cuts.extend(c)
                     return merged,delay,cuts
-                return raw_words,delay,manual_cuts
+                return accepted_words,delay,manual_cuts+accepted_cuts
             if lower.startswith("/sync "):
                 try:
                     new_delay=float(text.split(maxsplit=1)[1].replace(",","."))
@@ -333,23 +335,31 @@ def wait_for_transcript_review(
                 try:
                     edited[i]=accept_edit(parts[i],text)
                     send_text(token,chat_id,f"✅ Часть {i+1} принята. Вырежу фрагментов: {len(edited[i][1])}. Когда закончишь, напиши «Готово».")
+                    send_text(token,chat_id,plain_transcript(edited[i][0]))
                 except ValueError as exc:send_text(token,chat_id,str(exc))
                 continue
             try:
                 # Backwards compatibility for old clients; no commands required.
                 if lower.startswith("/cut "):
-                    raw_words,cut=explicit_phrase_cut(raw_words,text[5:])
-                    manual_cuts.append(cut)
+                    accepted_words,cut=explicit_phrase_cut(accepted_words,text[5:])
+                    raw_words=accepted_words
+                    manual_cuts.extend(accepted_cuts+[cut])
+                    accepted_cuts=[]
                     send_text(token,chat_id,"✂️ Фраза будет вырезана. Напиши «Готово» или пришли исправленный текст.")
                     continue
                 if lower.startswith("/fix "):
-                    return apply_word_fixes(raw_words,text[5:]),delay,manual_cuts
+                    accepted_words=apply_word_fixes(accepted_words,text[5:])
+                    send_text(token,chat_id,"✅ Исправления приняты. Проверь текст ниже и напиши «Готово».")
+                    send_text(token,chat_id,plain_transcript(accepted_words))
+                    continue
                 if lower.startswith("/text "):text=text[6:]
                 if text.startswith("/"):
                     send_text(token,chat_id,"Пришли исправленный текст обычным сообщением или напиши «Готово».")
                     continue
                 corrected,cuts=accept_edit(raw_words,text)
-                return corrected,delay,manual_cuts+cuts
+                accepted_words,accepted_cuts=corrected,cuts
+                send_text(token,chat_id,"✅ Сохранён последний вариант текста. Проверь его ниже. Монтаж начнётся только после «Готово».")
+                send_text(token,chat_id,plain_transcript(accepted_words))
             except ValueError as exc:send_text(token,chat_id,str(exc))
     raise TimeoutError("Не получено подтверждение текста за 15 минут.")
 
@@ -632,7 +642,7 @@ def main() -> None:
             )
             def render_version(destination, inserts, revision_folder, *, revised_words=None, intro_bounds=None):
                 active_words=words if revised_words is None else revised_words
-                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder, intro_bounds=intro_bounds)
+                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder, intro_bounds=intro_bounds, caption_words_override=active_words)
                 if mode in ("my_style", "reference"):
                     from reference_editor import montage_by_reference
                     stats=montage_by_reference(
@@ -644,7 +654,7 @@ def main() -> None:
                         filter_style=str(config.get("video_filter","none")),
                         caption_position=str(config.get("caption_position","middle")),
                         font_profile=str(config.get("font_profile","old_money")),
-                        words_override=active_words,
+                        words_override=words,
                         caption_animation=animation,
                         sound_effects=sound,emoji_mode=emoji,
                         hook_position=str(config.get("hook_position","off")),
@@ -660,7 +670,7 @@ def main() -> None:
                         str(config.get("video_filter","none")),
                         str(config.get("caption_position","middle")),
                         str(config.get("font_profile","elegant")),
-                        active_words,animation,sound,emoji,
+                        words,animation,sound,emoji,
                         str(config.get("hook_position","off")),
                         quality,delay,
                         **extras,

@@ -348,6 +348,7 @@ def montage_by_reference(
     user_inserts=(),
     revision_dir=None,
     intro_bounds=None,
+    caption_words_override=None,
 ) -> dict:
     """Монтаж с точной синхронизацией речи, динамичным кадром и титрами."""
     from reels_effects import apply_effects, validate_effects
@@ -393,7 +394,7 @@ def montage_by_reference(
         from telegram_editor import transcribe_words
 
         if words_override is not None:
-            words = map_words_to_ranges(words_override, kept, speed)
+            words = map_words_to_ranges(caption_words_override if caption_words_override is not None else words_override, kept, speed)
         else:
             words = transcribe_words(joined)
         # Добавляем небольшую задержку самих титров: надписи не обгоняют
