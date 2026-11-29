@@ -786,9 +786,11 @@ def main() -> None:
             if sent and (root/"revision"/"voice.wav").is_file():
                 try:
                     from revision_session import audio_revision_session
-                    audio_revision_session(token,owner,out,root/"revision")
+                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки звука доступны: открой чат бота и напиши пожелание."))
                 except Exception:
                     LOG.exception("Optional revision session ended; original result remains sent.")
+                finally:
+                    stage("done","Монтаж завершён. Сессия правок закрыта; отправленные версии остались в Telegram.")
 
         except Exception as exc:
             stage("failed","⚠️ Ошибка монтажа: "+str(exc)[:140])
