@@ -171,7 +171,7 @@ class MontageTests(unittest.TestCase):
             self.assertGreater(pixel(2.7)[0],pixel(2.7)[2])
             import numpy as np
             for t,expected in ((.5,880),(2.7,440)):
-                raw=subprocess.check_output(["ffmpeg","-loglevel","error","-ss",str(t),"-i",str(out),"-t",".4","-vn","-ac","1","-ar","8000","-f","s16le","-"])
+                raw=subprocess.check_output(["ffmpeg","-loglevel","error","-ss",str(t),"-i",str(out),"-t","0.4","-vn","-ac","1","-ar","8000","-f","s16le","-"])
                 samples=np.frombuffer(raw,dtype="<i2")
                 freq=np.fft.rfftfreq(len(samples),1/8000)[np.argmax(np.abs(np.fft.rfft(samples)))]
                 self.assertAlmostEqual(freq,expected,delta=15)
@@ -224,6 +224,28 @@ class MontageTests(unittest.TestCase):
             with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(["Убери вставку","Всё готово"])), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram") as send:
                 audio_revision_session("fake",123,original,folder,render_version=render,source_clips=sources,inserts=[(sources[1],"авто",2.5,0,None)])
                 send.assert_called_once()
+    def test_last_caption_revision_survives_next_render(self):
+        from revision_session import audio_revision_session
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            original=folder/"original.mp4"
+            original.write_bytes(b"x"*1200)
+            (folder/"voice.wav").write_bytes(b"x")
+            raw=[(0.,.4,"гель"),(.5,1.,"лак")]
+            (folder/"words.json").write_text(json.dumps(raw))
+            sources=[Path("a"),Path("b")]
+            rendered=[]
+            def render(destination,plan,revision_folder,*,revised_words=None,intro_bounds=None):
+                rendered.append(plain_transcript(revised_words))
+                destination.write_bytes(b"x"*1200)
+                (revision_folder/"voice.wav").write_bytes(b"x")
+                return {"user_insert_count":len(plan)}
+            requests=["Редактировать текст","гель свет","гель цвет","Применить текст","Убери вставку","Всё готово"]
+            with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(requests)), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram") as send:
+                audio_revision_session("fake",123,original,folder,render_version=render,source_clips=sources,inserts=[(sources[1],"авто",2.5,0,None)],original_words=raw)
+                self.assertEqual(rendered,["гель цвет","гель цвет"])
+                self.assertEqual(send.call_count,2)
     def test_spoken_clip_and_count(self):
         from montage_instructions import clip_number,requested_insert_count
         self.assertEqual(clip_number("Вставка три вблизи"),3)
