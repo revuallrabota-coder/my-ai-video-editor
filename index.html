@@ -111,7 +111,7 @@
       <div class="logo">🎬</div>
       <div><h1>Мой AI Монтажёр</h1><div class="tiny">Твои видео. Твой стиль.</div></div>
     </div>
-    <span class="tiny">Reels Studio · 29.11-R22</span>
+    <span class="tiny">Reels Studio · 29.11-R23</span>
   </div>
   <section id="projectStatusCard" class="card" style="margin-bottom:16px" hidden aria-label="Статус последнего монтажа">
     <h3 style="margin-top:0">📍 Статус последнего монтажа</h3>
@@ -119,6 +119,8 @@
     <progress id="montageStageProgress" max="100" value="0" style="width:100%;height:12px"></progress>
     <p class="note" id="montageStageHint">Полоса показывает этап работы, а не точное оставшееся время.</p>
     <p class="note" id="montageRetention"></p>
+    <button type="button" class="btn primary" id="editLastVideoQuick" style="width:100%;margin:8px 0" hidden>✏️ Редактировать последнее видео</button>
+    <p class="note" id="editLastVideoHint" hidden></p>
     <button type="button" class="btn primary" id="resumePendingUpload" style="width:100%;margin:8px 0" hidden>↩️ Продолжить загрузку</button>
     <input type="file" id="resumePendingFiles" accept="video/*" multiple hidden>
     <button type="button" class="btn secondary" id="refreshMontageStatus" style="width:100%;margin:8px 0">🔄 Проверить этап монтажа</button>
@@ -1353,6 +1355,7 @@
     var valid=!!(previous && previous.id && previous.url &&
       /^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(previous.url));
     byId('projectStatusCard').hidden=!valid;
+    if(!valid){byId('editLastVideoQuick').hidden=true;byId('editLastVideoHint').hidden=true;}
     return valid?previous:null;
   }
   async function refreshProjectStatus(){
@@ -1368,6 +1371,8 @@
       });
       var data=await res.json();
       byId('resumePendingUpload').hidden=true;
+      byId('editLastVideoQuick').hidden=true;
+      byId('editLastVideoHint').hidden=true;
       if(!res.ok||data.state!=='uploading')byId('resumePendingFiles').hidden=true;
       if(!res.ok){
         if(res.status===404){
@@ -1403,6 +1408,10 @@
       byId('montageStageProgress').value=
         Number.isFinite(data.progress_percent)?data.progress_percent:index*11;
       var stageAge=Date.now()-Number(data.updated_at||Date.now());
+      var canRevise=data.stage==='done'&&String(data.stage_label||'').startsWith('Правки звука доступны:')&&stageAge<20*60*1000;
+      byId('editLastVideoQuick').hidden=!canRevise;
+      byId('editLastVideoHint').hidden=!(canRevise||data.stage==='done');
+      byId('editLastVideoHint').textContent=canRevise?'Нажми, чтобы вернуться к правкам звука в чате. Исходники и настройки повторно не нужны. Осталось примерно '+Math.max(1,Math.ceil((20*60*1000-stageAge)/60000))+' мин.':'Сессия правок недоступна или завершена. Отправленный ролик остаётся в чате.';
       var suspicious=data.stalled===true ||
         (stageAge>20*60*1000 && !["done","failed","uploading","review"].includes(data.stage));
       byId('montageStageHint').textContent=
@@ -1428,6 +1437,7 @@
     }finally{refreshingStatus=false}
   }
   byId('refreshMontageStatus').addEventListener('click',refreshProjectStatus);
+  byId('editLastVideoQuick').addEventListener('click',function(){byId('returnToBotChat').click()});
   byId('resumePendingUpload').addEventListener('click',async function(){
     var button=this,hint=byId('montageStageHint'),project=loadLastProject();
     if(resumeBusy||byId('upload50Button').disabled||!project)return;
