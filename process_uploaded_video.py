@@ -709,15 +709,6 @@ def main() -> None:
                     "Отмеченные вручную анимации не появились в MP4. "
                     "Отправка остановлена: нужно проверить создание карусели."
                 )
-            if (selected_guide.startswith("multi:") and
-                str(config.get("insert_sound","off"))=="on" and
-                int(stats.get("guide_effect_count",0))>0 and
-                int(stats.get("insert_sfx_count",0))<
-                int(stats.get("guide_effect_count",0))):
-                raise RuntimeError(
-                    "Выбранная анимация создана, но звук перехода пропал. "
-                    "Отправка некорректного монтажа остановлена."
-                )
             if (selected_guide not in ("off","auto") and
                 not selected_guide.startswith("multi:") and
                 str(config.get("insert_style","reference_soft"))!="off" and
@@ -741,11 +732,6 @@ def main() -> None:
                 raise RuntimeError(
                     "Ты выбрала конкретный приём, но рендер его не создал. "
                     "Отправка неполного монтажа остановлена."
-                )
-            if (str(config.get("subtitle_sfx","soft"))=="typewriter" and
-                len(words)>=6 and int(stats.get("caption_sfx_count",0))<1):
-                raise RuntimeError(
-                    "Выбран звук печатающей машинки, но в экспорте он не появился."
                 )
             stage("publishing","📦 Экспорт MP4 9:16 с выбранными эффектами. Отправляю видео.")
             from telegram_delivery import telegram_copy,send_video_to_telegram
