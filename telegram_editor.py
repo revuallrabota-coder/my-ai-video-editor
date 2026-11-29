@@ -646,6 +646,7 @@ def edit_video(
     guide_effect: str = "off",
     repeat_cuts: Sequence[tuple[float,float]] = (),
     user_inserts=(),
+    revision_dir=None,
 ) -> dict:
     from reels_effects import apply_effects, validate_effects
     from speech_review import map_words_to_ranges, shift_word_timestamps
@@ -738,6 +739,7 @@ def edit_video(
             studio_mode=(talk_scene!="off"),
             studio_scene=talk_scene,
             guide_effect=guide_effect,
+            revision_dir=revision_dir,
             insert_source=(work if talk_scene!="off" else None),
         )
     return {
