@@ -438,3 +438,38 @@ def shift_word_timestamps(
         if b > a + 0.025 and word.strip():
             result.append((a, b, word))
     return result
+
+
+def move_phrase_bounds(words, phrase):
+    """Require a unique spoken phrase; never guess which take to move."""
+    keys=[_normal(w[2]) for w in words]
+    target=[_normal(w) for w in phrase.split() if _normal(w)]
+    if not target:raise ValueError("Укажи точную фразу, которую нужно перенести.")
+    hits=[i for i in range(len(keys)-len(target)+1) if keys[i:i+len(target)]==target]
+    if len(hits)!=1:raise ValueError("Фраза не найдена или повторяется. Скопируй уникальную фразу из текста речи.")
+    i=hits[0]; j=i+len(target)
+    a=float(words[i][0]); b=float(words[j-1][1])
+    if i:a=max(float(words[i-1][1]),a-.08)
+    else:a=max(0.,a-.08)
+    if j<len(words):b=min(float(words[j][0]),b+.08)
+    else:b+=.08
+    if b<=a:raise ValueError("Не удалось определить границы фразы.")
+    return a,b
+
+
+def move_ranges_first(ranges, bounds):
+    """Partition kept ranges, moving only the selected passage, without duplicates."""
+    if not bounds:return ranges
+    a,b=bounds
+    first=[];rest=[]
+    for item in ranges:
+        start,end=float(item.start),float(item.end)
+        if end<=a or start>=b:
+            rest.append(item);continue
+        cls=type(item)
+        if start<a:rest.append(cls(start,a))
+        left,right=max(a,start),min(b,end)
+        if right>left:first.append(cls(left,right))
+        if end>b:rest.append(cls(b,end))
+    if not first:raise ValueError("Эта фраза уже удалена из монтажа.")
+    return first+rest

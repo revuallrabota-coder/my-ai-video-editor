@@ -630,8 +630,9 @@ def main() -> None:
                 user_inserts=tuple(user_inserts),
                 revision_dir=root/"revision",
             )
-            def render_version(destination, inserts, revision_folder):
-                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder)
+            def render_version(destination, inserts, revision_folder, *, revised_words=None, intro_bounds=None):
+                active_words=words if revised_words is None else revised_words
+                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder, intro_bounds=intro_bounds)
                 if mode in ("my_style", "reference"):
                     from reference_editor import montage_by_reference
                     stats=montage_by_reference(
@@ -643,7 +644,7 @@ def main() -> None:
                         filter_style=str(config.get("video_filter","none")),
                         caption_position=str(config.get("caption_position","middle")),
                         font_profile=str(config.get("font_profile","old_money")),
-                        words_override=words,
+                        words_override=active_words,
                         caption_animation=animation,
                         sound_effects=sound,emoji_mode=emoji,
                         hook_position=str(config.get("hook_position","off")),
@@ -659,7 +660,7 @@ def main() -> None:
                         str(config.get("video_filter","none")),
                         str(config.get("caption_position","middle")),
                         str(config.get("font_profile","elegant")),
-                        words,animation,sound,emoji,
+                        active_words,animation,sound,emoji,
                         str(config.get("hook_position","off")),
                         quality,delay,
                         **extras,
@@ -807,7 +808,7 @@ def main() -> None:
             if sent and (root/"revision"/"voice.wav").is_file():
                 try:
                     from revision_session import audio_revision_session
-                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки монтажа доступны: открой чат бота и напиши пожелание."), render_version=render_version, source_clips=all_source_clips, inserts=user_inserts)
+                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки монтажа доступны: открой чат бота и напиши пожелание."), render_version=render_version, source_clips=all_source_clips, inserts=user_inserts, original_words=words)
                 except Exception:
                     LOG.exception("Optional revision session ended; original result remains sent.")
                 finally:

@@ -308,6 +308,25 @@ def base_video(
 
     if not ranges:
         raise ValueError("Не осталось фрагментов речи для монтажа.")
+    # A moved hook is rendered in chronological groups, then concatenated
+    # in the requested order. Keep the normal one-stream path for each group.
+    if any(a.end>b.start+.0001 for a,b in zip(ranges,ranges[1:])):
+        groups=[]
+        for item in ranges:
+            if not groups or groups[-1][-1].end>item.start+.0001:groups.append([])
+            groups[-1].append(item)
+        with tempfile.TemporaryDirectory(prefix="ordered_hook_") as tmp:
+            folder=Path(tmp)
+            files=[]
+            for i,group in enumerate(groups):
+                part=folder/f"part-{i}.mp4"
+                base_video(path,part,group,has_audio,audio_profile,speed,filter_style,quality,intermediate)
+                files.append(part)
+            manifest=folder/"parts.txt"
+            manifest.write_text("".join(f"file '{part.name}'\n" for part in files),encoding="utf-8")
+            execute(["ffmpeg","-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",str(manifest),
+                     "-map","0:v:0","-map","0:a?","-c","copy","-movflags","+faststart",str(output)])
+        return
     # A filtergraph with a separate trim/atrim branch for every pause-cut
     # queues full-resolution frames in multiple branches. On the hosted
     # runner that allowed FFmpeg RSS to grow beyond 7 GB in 30 seconds.
@@ -673,6 +692,7 @@ def edit_video(
     repeat_cuts: Sequence[tuple[float,float]] = (),
     user_inserts=(),
     revision_dir=None,
+    intro_bounds=None,
 ) -> dict:
     from reels_effects import apply_effects, validate_effects
     from speech_review import map_words_to_ranges, shift_word_timestamps
@@ -689,6 +709,9 @@ def edit_video(
               else get_keep_ranges(original,duration,has_audio))
     if repeat_cuts:
         ranges=exclude_speech_repeats(ranges,repeat_cuts)
+    if intro_bounds:
+        from speech_review import move_ranges_first
+        ranges=move_ranges_first(ranges,intro_bounds)
     with tempfile.TemporaryDirectory(prefix="editor_") as directory:
         folder=Path(directory)
         work = folder / "joined.mp4"

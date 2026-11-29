@@ -114,15 +114,18 @@ def revise_audio(video,clean,output,edits):
     graph=f"[0:a]aresample=48000, aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*({expression})|val(1)*({expression})'[mixed];[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*(1-({expression}))|val(1)*(1-({expression}))'[voice];[mixed][voice]amix=inputs=2:normalize=0:duration=first[a]"
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(video),"-i",str(clean),"-filter_complex",graph,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)],check=True,timeout=180)
 
-def audio_revision_session(token,owner,original,folder,on_ready=None,render_version=None,source_clips=(),inserts=()):
+def audio_revision_session(token,owner,original,folder,on_ready=None,render_version=None,source_clips=(),inserts=(),original_words=None):
     """Keep only this job's local master and clean voice during a short review."""
     from telegram_editor import duration_and_audio
     from telegram_delivery import telegram_copy,send_video_to_telegram
     duration,_=duration_and_audio(original)
     words=json.loads((folder/"words.json").read_text(encoding="utf-8"))
     clean=folder/"voice.wav"
-    prompt=keyboard(token,owner,"✏️ Редактирование в течение 20 минут без повторной загрузки. Напиши «Убери вставку», «Сделай несколько вставок из второго и третьего видео с цветами гель-лаков», «Убери все звуки» или «Сделай эффекты тише». Если всё нравится, нажми «Всё готово».",
-        [["✏️ Внести правки","Всё готово"]])
+    prompt=keyboard(token,owner,"✏️ Редактирование в течение 20 минут без повторной загрузки. Можно заменить вставки, исправить субтитры, перенести фразу в начало или изменить звуковые эффекты. Например: «Перенеси фразу «точные слова из речи» в начало». Если всё нравится, нажми «Всё готово».",
+        [["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
+    active_words=list(original_words) if original_words is not None else None
+    intro_bounds=None
+    awaiting_text=False
     current_inserts=list(inserts)
     current_video=original
     current_clean=clean
@@ -135,21 +138,53 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
             if s in ("всё готово","все готово","готово","/cancel","отмена"):
                 break
             if s=="✏️ внести правки":
-                send_text(token,owner,"Опиши правку вставок или звука обычными словами. Для отдельного момента укажи фразу в кавычках или секунды.")
+                send_text(token,owner,"Опиши правку: вставки, субтитры, перенос фразы в начало или звук. Для переноса укажи точные слова в кавычках.")
                 continue
             try:
+                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds
+                candidate_words=active_words
+                candidate_intro=intro_bounds
+                structural=False
+                if active_words is not None and render_version:
+                    if not awaiting_text and (s=="редактировать текст" or re.search(r"(?:редактир|исправ|поменя).*текст(?:\s|$)|(?:редактир|исправ).*субтитр",s)) and not s.startswith("/fix "):
+                        if len(plain_transcript(active_words))>3500:
+                            send_text(token,owner,"Длинный текст лучше исправлять командами /fix ошибка=правильно.")
+                        else:
+                            send_text(token,owner,"Скопируй текст ниже, исправь слова, сохрани их количество и отправь обратно. Это исправит только субтитры. Для отдельных слов можно написать /fix ошибка=правильно.")
+                            send_text(token,owner,plain_transcript(active_words))
+                            awaiting_text=True
+                        continue
+                    if s.startswith("/fix "):
+                        candidate_words=apply_word_fixes(active_words,text[5:])
+                        structural=True
+                    elif awaiting_text:
+                        tokens=text.split()
+                        if len(tokens)!=len(active_words):
+                            raise ValueError("Для исправления только субтитров сохрани количество слов. Или используй /fix ошибка=правильно.")
+                        candidate_words=[(a,b,w) for (a,b,_),w in zip(active_words,tokens)]
+                        structural=True
+                    elif re.search(r"перенес|перенос|перенеси|поставь|сделай|вынеси",s) and re.search(r"начал|первые секунд|вступлен",s):
+                        match=re.search(r'[«"]([^»"]+)[»"]',text)
+                        if not match:
+                            match=re.search(r"где\s+я\s+говорю\s+(.+?)(?:,?\s+в\s+(?:самое\s+)?начало|,?\s+сделай\s+в\s+самом\s+начале|$)",text,re.I)
+                        if not match:raise ValueError("Напиши: Перенеси фразу «точные слова из речи» в начало.")
+                        if any(a>.05 or b<duration-.05 for a,b,_ in edits):
+                            raise ValueError("В этом проекте уже есть точечные правки звука. Перенос изменит их таймкоды; начни с переноса фразы в новом проекте.")
+                        candidate_intro=move_phrase_bounds(active_words,match.group(1))
+                        structural=True
                 from montage_instructions import revision_insert_plan
-                plan=revision_insert_plan(text,source_clips,current_inserts) if render_version else None
+                plan=list(current_inserts) if structural else revision_insert_plan(text,source_clips,current_inserts) if render_version else None
                 if plan is not None:
                     revision+=1
                     new_folder=folder/f"visual-{revision}"
                     new_folder.mkdir(exist_ok=True)
                     new_video=new_folder/"master.mp4"
-                    send_text(token,owner,"🎬 Исправляю видеовставки. Сохраняю подтверждённую речь, титры и настройки.")
-                    stats=render_version(new_video,plan,new_folder)
+                    send_text(token,owner,"🎬 Переношу фразу или исправляю субтитры. Сохраняю остальные настройки." if structural else "🎬 Исправляю видеовставки. Сохраняю подтверждённую речь, титры и настройки.")
+                    stats=(render_version(new_video,plan,new_folder,revised_words=candidate_words,intro_bounds=candidate_intro)
+                           if active_words is not None else render_version(new_video,plan,new_folder))
                     if not new_video.is_file() or new_video.stat().st_size<1000:
                         raise RuntimeError("No revised video")
-                    if plan and not stats.get("user_insert_count"):
+                    if plan and not structural and not stats.get("user_insert_count"):
                         raise ValueError("Подходящие кадры или фразы не найдены. Предыдущий ролик сохранён.")
                     new_clean=new_folder/"voice.wav"
                     final=new_video
@@ -160,12 +195,16 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     telegram=telegram_copy(final,copy)
                     send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Вставки из исходников: "+str(stats.get("user_insert_count",0)))
                     current_video,current_clean,current_inserts=new_video,new_clean,plan
+                    active_words,intro_bounds=candidate_words,candidate_intro
+                    awaiting_text=False
+                    words=json.loads((new_folder/"words.json").read_text(encoding="utf-8")) if (new_folder/"words.json").is_file() else words
+                    duration,_=duration_and_audio(new_video)
                     if stats.get("user_insert_missing"):
                         send_text(token,owner,"⚠️ Не все вставки найдены: "+", ".join(stats["user_insert_missing"])[:300])
                     continue
                 edit=parse_sound_revision(text,words,duration)
                 if edit is None:
-                    send_text(token,owner,"Доступны изменения твоих видеовставок и звуковых эффектов. Правки субтитров и других настроек пока не поддерживаются.")
+                    send_text(token,owner,"Доступны правки видеовставок, звука, текста субтитров и перенос фразы в начало. Укажи точную фразу.")
                     continue
                 candidate=edits+[edit]
                 # Limit resources and expression size in a single job.

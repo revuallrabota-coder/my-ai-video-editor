@@ -123,6 +123,16 @@ class MontageTests(unittest.TestCase):
         a,b=map(Path,["a","b"])
         with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(["Речь 2"])), patch("revision_session.call_api"):
             self.assertEqual(recover_speech_source("fake",123,[a,b],{a}),b)
+    def test_move_spoken_hook(self):
+        from speech_review import move_phrase_bounds,move_ranges_first,map_words_to_ranges
+        words=[(.3,.7,"Привет"),(3.,3.5,"тонкие"),(3.5,4.,"ногти"),(5.,5.4,"дальше")]
+        bounds=move_phrase_bounds(words,"тонкие ногти")
+        ranges=move_ranges_first([Segment(0,6)],bounds)
+        self.assertAlmostEqual(sum(r.end-r.start for r in ranges),6)
+        mapped=map_words_to_ranges(words,ranges)
+        self.assertEqual([w[2] for w in mapped],["тонкие","ногти","Привет","дальше"])
+        self.assertLess(mapped[0][0],.1)
+        with self.assertRaises(ValueError):move_phrase_bounds(words,"несуществующая фраза")
     def test_actual_chat_intake_multiple_clips(self):
         from revision_session import collect_local_roles
         a,b,c=map(Path,["a","b","c"])

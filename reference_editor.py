@@ -347,6 +347,7 @@ def montage_by_reference(
     repeat_cuts: tuple[tuple[float,float], ...] = (),
     user_inserts=(),
     revision_dir=None,
+    intro_bounds=None,
 ) -> dict:
     """Монтаж с точной синхронизацией речи, динамичным кадром и титрами."""
     from reels_effects import apply_effects, validate_effects
@@ -374,6 +375,9 @@ def montage_by_reference(
             else get_keep_ranges(original,source_duration,source_has_audio))
     if repeat_cuts:
         kept=exclude_speech_repeats(kept,repeat_cuts)
+    if intro_bounds:
+        from speech_review import move_ranges_first
+        kept=move_ranges_first(kept,intro_bounds)
     with tempfile.TemporaryDirectory(prefix="reference_render_") as tmp:
         folder = Path(tmp)
         joined = folder / "joined.mp4"
