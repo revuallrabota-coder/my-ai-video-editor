@@ -1,0 +1,25 @@
+name: Neural voice cleanup integration
+on:
+  push:
+    paths: [voice_enhancement.py, test_voice_enhancement.py, telegram_editor.py, ".github/workflows/neural-voice-check.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng
+          pip install -r requirements.txt
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/deep-filter" https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl
+          chmod +x "$RUNNER_TEMP/deep-filter"
+          "$RUNNER_TEMP/deep-filter" --version
+          echo "DEEP_FILTER_BIN=$RUNNER_TEMP/deep-filter" >> "$GITHUB_ENV"
+      - run: python -m unittest -v test_voice_enhancement test_audio_pipeline

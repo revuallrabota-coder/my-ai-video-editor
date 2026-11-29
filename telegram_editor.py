@@ -277,6 +277,12 @@ def audio_filterchain(profile: str) -> str:
             "loudnorm=I=-16:TP=-2:LRA=7,aresample=48000,"
             "alimiter=limit=0.85:level=0:latency=1"
         )
+    if profile == "neural_post":
+        return (
+            "aresample=48000,acompressor=threshold=0.10:ratio=2:attack=15:release=150:makeup=1,"
+            "loudnorm=I=-16:TP=-2:LRA=7,aresample=48000,"
+            "alimiter=limit=0.89:level=0:latency=1"
+        )
     if profile == "strong":
         return (
             "aresample=48000,highpass=f=100,lowpass=f=12500,"

@@ -525,6 +525,16 @@ def main() -> None:
                 raise ValueError("Видео должно быть не длиннее 10 минут.")
             if not audio and mode!="cuts":
                 send_text(token,owner,"⚠️ В выбранном основном видео нет звуковой дорожки. Проверю возможность выбрать другой исходник.")
+            neural_voice=False
+            def clean_voice():
+                from voice_enhancement import enhance_source_voice
+                stage("transcribing","🎧 Нейросетевая очистка голоса DeepFilterNet перед монтажом.")
+                send_text(token,owner,"🎧 Очищаю голос нейросетью: шум и гул, затем восстанавливаю разборчивость речи.")
+                enhance_source_voice(source)
+                send_text(token,owner,"✅ Нейросетевая очистка звуковой дорожки выполнена.")
+            if audio and config.get("audio_profile","strong")!="off":
+                clean_voice()
+                neural_voice=True
             delay=float(config.get("subtitle_delay",0.0))
             repeat_cuts=()
             if mode=="cuts":
@@ -554,6 +564,10 @@ def main() -> None:
                     clips=[alternative]
                     user_inserts=[spec for spec in user_inserts if spec[0]!=alternative]
                     seconds,audio=join_clips(clips,source,quality=str(config.get("export_quality","high")))
+                    neural_voice=False
+                    if audio and config.get("audio_profile","strong")!="off":
+                        clean_voice()
+                        neural_voice=True
                     stage("transcribing","Повторно распознаю речь выбранного исходника.")
                     words=transcribe_words(source,model_size="medium" if seconds<=35 else "small",language="ru") if audio else []
                 if not words:
@@ -616,7 +630,7 @@ def main() -> None:
             if style not in ("reference_dynamic","signature","contrast","classic"):
                 raise ValueError("Недопустимый стиль субтитров.")
             quality=str(config.get("export_quality","high"))
-            audio_profile=str(config.get("audio_profile","balanced"))
+            audio_profile="neural_post" if neural_voice else str(config.get("audio_profile","strong"))
             color=str(config.get("color","auto"))
             sound=str(config.get("sound_effects","soft"))
             emoji=str(config.get("emoji_mode","on"))
@@ -703,6 +717,7 @@ def main() -> None:
             effect_report = (
                 "\n✂️ Удалено повторных дублей: " + str(len(repeat_cuts))
                 + "\n⏱ Длительность основной речи до/после: " + str(stats.get("before","?")) + " / " + str(stats.get("after","?")) + " сек."
+                + "\n🎧 Очистка голоса: " + ("DeepFilterNet + коррекция разборчивости" if neural_voice else "не применялась")
                 + "\n🎞 Вставки из твоих видео: " + str(stats.get("user_insert_count",0))
                 + "\n✨ Эмодзи: " + str(stats.get("emoji_count", 0))
                 + " · 🔊 акценты: " + str(stats.get("sfx_count", 0))
