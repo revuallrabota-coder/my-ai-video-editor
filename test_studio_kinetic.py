@@ -77,7 +77,24 @@ class StudioKineticTests(unittest.TestCase):
             self.assertTrue(output.is_file() and output.stat().st_size>1000)
             self.assertGreater(stats.get("insert_count",0),0)
             self.assertGreater(stats.get("caption_sfx_count",0),0)
-            self.assertGreater(stats.get("insert_sfx_count",0),0)
+            # Caption sounds take priority: do not layer extra whooshes over
+            # the same short speaking reel. This is the sparse SFX contract.
+            self.assertEqual(stats.get("insert_sfx_count",0),0)
+            self.assertLessEqual(stats.get("caption_sfx_count",0),3)
+            insert_output=root/"insert-only.mp4"
+            insert_stats=apply_effects(
+                video,insert_output,WORDS,
+                sound="off",emoji="off",caption_position="top",
+                quality="balanced",caption_sound="off",
+                insert_style="reference_soft",insert_density="balanced",
+                insert_sound="on",studio_mode=True,
+                studio_scene="burgundy_brown",insert_source=video,
+            )
+            self.assertTrue(insert_output.is_file() and insert_output.stat().st_size>1000)
+            self.assertGreater(insert_stats.get("insert_count",0),0)
+            self.assertGreater(insert_stats.get("insert_sfx_count",0),0)
+            self.assertLessEqual(insert_stats.get("insert_sfx_count",0),1)
+            self.assertEqual(insert_stats.get("caption_sfx_count",0),0)
             probe=subprocess.run([
                 "ffprobe","-v","error","-show_entries",
                 "stream=codec_type,width,height","-of","csv=p=0",str(output)
