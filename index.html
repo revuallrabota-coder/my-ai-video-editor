@@ -1863,6 +1863,13 @@
               try{localStorage.removeItem('personalEditorLastUpload')}catch(ignore){}
               showStatusCard();
               status.textContent='Предыдущая попытка закрыта. Создаю новый проект…';
+            }else if(resumed.state==='done' && resumed.stage==='done' && !requestedResume){
+              if(!window.confirm('Этот ролик уже смонтирован. Создать НОВЫЙ проект из тех же файлов с повторной загрузкой? Предыдущий ролик останется в Telegram.')){
+                status.textContent='Предыдущий проект сохранён.';
+                refreshProjectStatus();
+                return;
+              }
+              status.textContent='Создаю новый проект из тех же файлов…';
             }else{
               status.textContent='✅ Этот видеопроект уже передан на монтаж.';
               refreshProjectStatus();
