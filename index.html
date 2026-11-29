@@ -373,13 +373,11 @@
       <option value="soft_punch">🎯 Короткие акцентные приближения на речи</option>
       <option value="off">Без движения камеры</option>
     </select>
-    <label class="field" for="audio">🎧 Улучшение звука</label>
+    <label class="field" for="audio">🎧 Автоматическое улучшение голоса</label>
     <select id="audio">
-      <option value="balanced">Чёткий голос + шумоподавление — рекомендую</option>
-      <option value="strong">Усиленная очистка — шумный салон</option>
-      <option value="off">Оставить звук без изменений</option>
+      <option value="strong" selected>Улучшение голоса — включено</option>
     </select>
-    <p class="note">Убираем постоянный фон и гул, выделяем разборчивость речи, выравниваем громкость. Звуковые эффекты тише голоса. Усиленный режим может немного изменить тембр.</p>
+    <p class="note">Обработка включена для каждого видео: усиленное шумоподавление, уменьшение гула, улучшение разборчивости и выравнивание громкости. Звуковые эффекты тише голоса. Тембр может немного измениться.</p>
     <!-- Compatibility-only filter selection. Actual color correction follows
          the named Reels aesthetic, avoiding a second misleading control. -->
     <span id="videoFilterPreviewStatus" hidden aria-hidden="true"></span>
