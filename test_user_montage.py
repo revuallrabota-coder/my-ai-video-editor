@@ -6,6 +6,21 @@ from user_broll import plan_inserts, render_inserts
 from telegram_editor import get_speech_keep_ranges, exclude_speech_repeats, Segment, duration_and_audio, base_video
 
 class MontageTests(unittest.TestCase):
+    def test_sparse_caption_sounds(self):
+        from reels_effects import pick_caption_cues
+        words=[(float(i),i+.2,"важный" if i%4==0 else "обычный") for i in range(64)]
+        cues=pick_caption_cues(words,64)
+        self.assertLessEqual(len(cues),3)
+        self.assertEqual(len({kind for _,kind in cues}),len(cues))
+        self.assertTrue(all(b[0]-a[0]>=12 for a,b in zip(cues,cues[1:])))
+    def test_sound_revision_parser(self):
+        from revision_session import parse_sound_revision
+        words=[(3.,3.4,"важная"),(3.5,4.,"фраза")]
+        self.assertEqual(parse_sound_revision("Убери все звуки",words,10),(0.,10,0.))
+        self.assertEqual(parse_sound_revision("Убери звук с 2 по 4 секунду",words,10),(2.,4.,0.))
+        self.assertEqual(parse_sound_revision("Сделай эффекты тише",words,10),(0.,10,.35))
+        self.assertEqual(parse_sound_revision("Убери звук на словах «важная фраза»",words,10),(2.8,4.5,0.))
+
     def test_voice_cleanup_reduces_noise_relative_to_signal(self):
         import numpy as np
         from telegram_editor import audio_filterchain
