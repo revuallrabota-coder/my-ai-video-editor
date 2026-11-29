@@ -1,0 +1,96 @@
+"""Owner-only intake for direct uploads and bounded post-export sound revisions."""
+import json
+import re
+import time
+from pathlib import Path
+from montage_instructions import parse_direction
+from bot_api_editor import call_api,send_text
+
+def keyboard(token,owner,text,rows):
+    return call_api(token,"sendMessage",{"chat_id":owner,"text":text,
+        "reply_markup":json.dumps({"keyboard":rows,"resize_keyboard":True,"one_time_keyboard":False},ensure_ascii=False)})
+
+def messages(token,owner,min_id,seconds):
+    deadline=time.monotonic()+seconds
+    offset=None
+    while time.monotonic()<deadline:
+        args={"timeout":15,"limit":30,"allowed_updates":'["message"]'}
+        if offset is not None:args["offset"]=offset
+        for update in call_api(token,"getUpdates",args,timeout=35):
+            offset=update["update_id"]+1
+            m=update.get("message",{})
+            if m.get("from",{}).get("id")==owner and m.get("chat",{}).get("id")==owner and m.get("chat",{}).get("type")=="private" and m.get("message_id",0)>min_id:
+                yield str(m.get("text","")).strip()
+
+def collect_local_roles(token,owner,clips,names=None):
+    if len(clips)<=1:return clips,[]
+    roles={1:None}
+    listing="\n".join(f"{i}. {names[i-1] if names and i<=len(names) else p.name}" for i,p in enumerate(clips,1))
+    prompt=keyboard(token,owner,"🎞️ Исходники получены. Первое видео — основная речь.\n"+listing+
+        "\nОпиши, что сделать с каждым дополнительным видео. Например: «Второе видео вставь после слов «покажу вблизи», покажи открытые флаконы». Или «Второе видео — продолжение речи».",
+        [["Второе видео — продолжение речи","Вставка 2"],["Начать монтаж","Отмена"]])
+    for text in messages(token,owner,prompt["message_id"],1800):
+        s=text.lower().strip()
+        if s in ("отмена","/cancel"):raise ValueError("Монтаж отменён.")
+        if s in ("начать монтаж","готово","/montage"):
+            pending=[i for i in range(2,len(clips)+1) if i not in roles]
+            if pending:
+                send_text(token,owner,"Сначала опиши назначение видео №"+", ".join(map(str,pending))+".")
+                continue
+            mains=[p for i,p in enumerate(clips,1) if roles.get(i) is None]
+            if not mains:send_text(token,owner,"Оставь хотя бы одно основное видео.");continue
+            call_api(token,"sendMessage",{"chat_id":owner,"text":"✅ Назначение видео сохранено. Начинаю обработку.","reply_markup":'{"remove_keyboard":true}'})
+            return mains,[roles[i] for i in sorted(roles) if roles[i] is not None]
+        m=re.fullmatch(r"(?:вставка|речь)\s+(\d{1,2})(?:\s+(.+))?",s)
+        if m:
+            index=int(m.group(1))
+            direction=(index,"main" if s.startswith("речь") else "insert",m.group(2) or "авто",2.5,0.,None)
+        else:direction=parse_direction(text)
+        if not direction:
+            send_text(token,owner,"Напиши, что сделать с конкретным видео, например «Вставка 2 вблизи».")
+            continue
+        index,role,anchor,length,start,visual=direction
+        if not 1<=index<=len(clips):send_text(token,owner,"Такого номера видео нет.");continue
+        roles[index]=None if role=="main" else (clips[index-1],anchor,length,start,visual)
+        send_text(token,owner,f"✅ Видео №{index}: "+("продолжение речи" if role=="main" else f"вставка {length:g} сек., ориентир «{anchor}»."))
+    raise TimeoutError("Не указано назначение дополнительных видео за 30 минут.")
+
+def parse_sound_revision(text,words,duration):
+    """Return (start,end,strength) for all FX, not the original voice."""
+    s=text.lower().replace("ё","е")
+    if not re.search(r"звук|эффект|щелч|шум|громч|тише|громк|музык|пищ|поп",s):return None
+    if not re.search(r"убер|убра|удал|отключ|без |тише|уменьш|приглуш|слишком",s):return None
+    strength=.35 if re.search(r"тише|уменьш|приглуш|слишком",s) and not re.search(r"убер|удал|отключ|без ",s) else 0.
+    m=re.search(r"(?:с\s*)?(\d+(?:[.,]\d+)?)\s*(?:сек(?:унд[ыу]?)?\.?\s*)?(?:по|до|[-–])\s*(\d+(?:[.,]\d+)?)",s)
+    if m:
+        a,b=(float(v.replace(",",".")) for v in m.groups())
+    else:
+        q=re.search(r'[«"]([^»"]+)[»"]',s)
+        if q:
+            from speech_review import _retake_key
+            wanted=[_retake_key(w) for w in q.group(1).split()]
+            keys=[_retake_key(w[2]) for w in words]
+            matches=[i for i in range(len(keys)-len(wanted)+1) if wanted and keys[i:i+len(wanted)]==wanted]
+            if len(matches)!=1:raise ValueError("Фраза не найдена или повторяется. Укажи секунды в готовом видео.")
+            i=matches[0];a=max(0.,words[i][0]-.2);b=min(duration,words[i+len(wanted)-1][1]+.5)
+        else:
+            if re.search(r"на момент|на слов|когда |в начале|в конце|переход",s) and not re.search(r"все |всех |целиком",s):
+                raise ValueError("Для отдельного момента укажи фразу в кавычках или секунды, например «Убери звук с 12 по 15 секунду».")
+            a,b=0.,duration
+    if not 0<=a<b<=duration+.1:raise ValueError("Укажи интервал в пределах готового ролика.")
+    # Current stem preserves voice; cannot independently isolate categories.
+    if re.search(r"только (?:звук|щелч|музык)|оставь (?:другие|остальные) звуки|только субтитр",s):
+        raise ValueError("Пока можно убрать все наложенные звуки на выбранном участке, сохранив речь; отдельные категории не разделены.")
+    return a,min(b,duration),strength
+
+def revise_audio(video,clean,output,edits):
+    import subprocess
+    # Crossfade over 20 ms to avoid clicks. Original video packets are copied.
+    expression="1"
+    for a,b,g in edits:
+        fade=min(.02,(b-a)/2)
+        weight=f"if(between(t,{a:.6f},{b:.6f}),1-({1-g:.6f})*min(1,min((t-{a:.6f})/{fade:.6f},({b:.6f}-t)/{fade:.6f})),1)"
+        expression=f"min({expression},{weight})"
+    # aeval uses sample-level time and avoids volume's frame boundary clicks.
+    graph=f"[0:a]aresample=48000, aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*({expression})|val(1)*({expression})'[mixed];[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*(1-({expression}))|val(1)*(1-({expression}))'[voice];[mixed][voice]amix=inputs=2:normalize=0:duration=first[a]"
+    subprocess.run(["ffmpeg","-v","error","-y","-i",str(video),"-i",str(clean),"-filter_complex",graph,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)],check=True,timeout=180)
