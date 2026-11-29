@@ -459,6 +459,10 @@ def main() -> None:
                 send_text(token,owner,
                     "🧹 Исходники загружены на сервер монтажа. "
                     "Освобождаю бесплатное облачное хранилище перед экспортом.")
+            if metadata.get("transport") not in ("yandex","telegram") and len(clips)>1:
+                from revision_session import collect_local_roles
+                stage("waiting_telegram","Укажи назначение дополнительных видео в чате.")
+                clips,user_inserts=collect_local_roles(token,owner,clips,[f.get("name","") for f in metadata.get("files",[])])
             config=metadata.get("settings") or {}
             mode=config.get("mode","my_style")
             talk_scene=str(config.get("talk_scene","off"))
@@ -607,6 +611,7 @@ def main() -> None:
                 private_assets=private_assets,
                 repeat_cuts=tuple(repeat_cuts),
                 user_inserts=tuple(user_inserts),
+                revision_dir=root/"revision",
             )
             if mode in ("my_style", "reference"):
                 from reference_editor import montage_by_reference
@@ -792,6 +797,12 @@ def main() -> None:
                 raise RuntimeError("Telegram не принял итоговый файл: "+
                                    str(send_error)[:150])
             stage("done","✅ Видео смонтировано и доступно в Telegram или Mini App.")
+            if sent and (root/"revision"/"voice.wav").is_file():
+                try:
+                    from revision_session import audio_revision_session
+                    audio_revision_session(token,owner,out,root/"revision")
+                except Exception:
+                    LOG.exception("Optional revision session ended; original result remains sent.")
 
         except Exception as exc:
             stage("failed","⚠️ Ошибка монтажа: "+str(exc)[:140])
