@@ -94,3 +94,44 @@ def revise_audio(video,clean,output,edits):
     # aeval uses sample-level time and avoids volume's frame boundary clicks.
     graph=f"[0:a]aresample=48000, aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*({expression})|val(1)*({expression})'[mixed];[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*(1-({expression}))|val(1)*(1-({expression}))'[voice];[mixed][voice]amix=inputs=2:normalize=0:duration=first[a]"
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(video),"-i",str(clean),"-filter_complex",graph,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)],check=True,timeout=180)
+
+def audio_revision_session(token,owner,original,folder):
+    """Keep only this job's local master and clean voice during a short review."""
+    from telegram_editor import duration_and_audio
+    from telegram_delivery import telegram_copy,send_video_to_telegram
+    duration,_=duration_and_audio(original)
+    words=json.loads((folder/"words.json").read_text(encoding="utf-8"))
+    clean=folder/"voice.wav"
+    prompt=keyboard(token,owner,"✏️ Можно исправить звук в течение 20 минут без повторной загрузки. Напиши «Убери все звуки», «Сделай эффекты тише» или «Убери звук на словах «важная фраза»». Изображение, субтитры и речь сохраню. Если всё нравится, нажми «Всё готово».",
+        [["✏️ Внести правки","Всё готово"],["Убери все звуки","Сделай эффекты тише"]])
+    edits=[]
+    revision=0
+    try:
+        for text in messages(token,owner,prompt["message_id"],1200):
+            s=text.lower().strip()
+            if s in ("всё готово","все готово","готово","/cancel","отмена"):
+                break
+            if s=="✏️ внести правки":
+                send_text(token,owner,"Опиши правку звука обычными словами. Для отдельного момента укажи фразу в кавычках или секунды.")
+                continue
+            try:
+                edit=parse_sound_revision(text,words,duration)
+                if edit is None:
+                    send_text(token,owner,"Пока здесь доступны точечные правки звуковых эффектов. Для изменения картинки или субтитров нужен отдельный режим.")
+                    continue
+                candidate=edits+[edit]
+                # Limit resources and expression size in a single job.
+                if len(candidate)>12:send_text(token,owner,"Лимит правок этого задания достигнут.");break
+                revision+=1
+                revised=folder/f"revision-{revision}.mp4"
+                copy=folder/f"telegram-revision-{revision}.mp4"
+                send_text(token,owner,"🎧 Исправляю только звук. Предыдущий ролик остаётся в чате.")
+                revise_audio(original,clean,revised,candidate)
+                telegram=telegram_copy(revised,copy)
+                send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Видеоряд сохранён; звуковые акценты изменены.")
+                edits=candidate
+                revised.unlink(missing_ok=True);copy.unlink(missing_ok=True)
+            except Exception as exc:
+                send_text(token,owner,str(exc)[:180] if isinstance(exc,ValueError) else "Не удалось отправить правку. Предыдущая версия не изменена.")
+    finally:
+        call_api(token,"sendMessage",{"chat_id":owner,"text":"✅ Редактирование завершено. Все отправленные версии остались в чате.","reply_markup":'{"remove_keyboard":true}'})
