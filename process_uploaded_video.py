@@ -449,7 +449,7 @@ def main() -> None:
             user_inserts=[]
             if metadata.get("transport")=="yandex":
                 from yandex_source import receive_yandex_source
-                stage("waiting_telegram","Ожидаю ссылки на видео с Яндекс Диска.")
+                stage("waiting_telegram","Ожидаю ссылки на видео с Яндекс или Google Диска.")
                 clips=receive_yandex_source(token,owner,root/"source_clips",stage,created_ms=metadata.get("created"),insert_specs=user_inserts)
             elif metadata.get("transport")=="telegram":
                 stage("waiting_telegram","Ожидаю исходное видео в чате Telegram.")
