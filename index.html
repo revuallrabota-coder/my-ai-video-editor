@@ -111,7 +111,7 @@
       <div class="logo">🎬</div>
       <div><h1>Мой AI Монтажёр</h1><div class="tiny">Твои видео. Твой стиль.</div></div>
     </div>
-    <span class="tiny">Reels Studio · 29.11-R23</span>
+    <span class="tiny">Reels Studio · 29.11-R24</span>
   </div>
   <section id="projectStatusCard" class="card" style="margin-bottom:16px" hidden aria-label="Статус последнего монтажа">
     <h3 style="margin-top:0">📍 Статус последнего монтажа</h3>
@@ -435,6 +435,7 @@
         <button class="btn secondary" id="changeSourceMethod" type="button" style="width:100%;margin-top:4px">← Другой способ загрузки</button>
       </div>
       <button class="btn primary" id="upload50Button" type="button" hidden style="width:100%;margin-top:14px">🚀 Начать загрузку и монтаж</button>
+      <button class="btn secondary" id="forceNewUpload" type="button" hidden style="width:100%;margin-top:8px">🔄 Загрузить заново как новый проект</button>
       <button class="btn primary" id="localReturnToChat" type="button" hidden style="width:100%;margin-top:14px">💬 Перейти в чат бота</button>
       <p class="mini" id="telegramDirectStatus" role="status" aria-live="polite"></p>
       <div id="yandexNextSteps" hidden style="margin-top:12px">
@@ -699,6 +700,8 @@
     ['sendViaYandex','sendViaGoogle','chooseFinalLocal','sourceChoiceHint'].forEach(function(id){byId(id).hidden=active});
     byId('finalVideoSelection').hidden=!active||!count||localSent;
     byId('upload50Button').hidden=!active||!count||localSent;
+    byId('forceNewUpload').hidden=!active||!count||localSent;
+    byId('forceNewUpload').disabled=busy;
     byId('localReturnToChat').hidden=!localSent;
     byId('changeSourceMethod').disabled=busy;
     byId('finalVideoInfo').textContent=count
@@ -1652,6 +1655,11 @@
   byId('sendViaTelegram').addEventListener('click',function(){sendExternalProject('telegram',this)});
   byId('sendViaYandex').addEventListener('click',function(){sendExternalProject('yandex',this)});
   byId('sendViaGoogle').addEventListener('click',function(){sendExternalProject('yandex',this)});
+  var forceNewOnce=false;
+  byId('forceNewUpload').addEventListener('click',function(){
+    if(byId('upload50Button').disabled||!selectedClips.length)return;
+    forceNewOnce=true;byId('upload50Button').click();
+  });
   byId('upload50Button').addEventListener('click',async function(){
     var btn=byId('upload50Button');
     var status=byId('upload50Status');
@@ -1673,7 +1681,9 @@
         throw new Error('Выбери от 1 до 12 видео кнопкой на этом экране.');
       if(ratio!=='9:16')throw new Error('Для Reels выбери вертикальный формат 9:16.');
 
-      var requestedResume=resumeProject;
+      var forceNew=forceNewOnce;
+      forceNewOnce=false;
+      var requestedResume=forceNew?null:resumeProject;
       resumeProject=null;
       var cachedResume=resumePayload;
       resumePayload=null;
@@ -1705,9 +1715,7 @@
       var old=loadLastProject();
       var sameProject=!!(old&&old.url===url&&old.fingerprint===fingerprint&&
         Date.now()-old.created<71*60*60*1000);
-      if(sameProject&&!requestedResume){
-        settings=JSON.parse(old.settings);
-      }else if(old&&old.url===url&&Date.now()-old.created<71*60*60*1000&&!requestedResume){
+      if(!sameProject&&!forceNew&&old&&old.url===url&&Date.now()-old.created<71*60*60*1000&&!requestedResume){
         var previousFiles=JSON.parse(old.fingerprint||'[]'),chosenFiles=JSON.parse(fingerprint);
         var sameNamesAndSizes=previousFiles.length===chosenFiles.length&&
           previousFiles.every(function(f,i){return f.slice(0,3).join('|')===chosenFiles[i].slice(0,3).join('|')});
@@ -1716,7 +1724,7 @@
           var prior=await readPendingFiles(old);
           if(prior){
             videos=prior.videos.slice();assets=prior.assets.slice();
-            fingerprint=old.fingerprint;settings=JSON.parse(old.settings);
+            fingerprint=old.fingerprint;
             sameProject=true;
           }else if(!window.confirm('iPad изменил свойства выбранного файла. Без сохранённой копии нельзя безопасно продолжить старый проект. Начать заново?')){
             throw new Error('Прежний проект сохранён. Выбери его через «Продолжить загрузку».');
@@ -1840,7 +1848,13 @@
       if(requestedResume && (!old || old.id!==requestedResume.id || old.fingerprint!==fingerprint || old.url!==url))
         throw new Error('Исходники или адрес сервера изменились; прежний проект не возобновлён.');
       var id=null,partSize=4000000,parts=0,completed=new Set();
-      if(old && old.url===url && old.fingerprint===fingerprint &&
+      if(forceNew&&old&&old.url===url){
+        try{
+          var priorStatus=await readUploadStatus(old.id);
+          if(!['done','failed','uploading'].includes(priorStatus.stage))throw new Error('Предыдущий монтаж ещё идёт. Проверь его статус перед новой загрузкой.');
+        }catch(err){if(err.status!==404)throw err;}
+      }
+      if(!forceNew && old && old.url===url && old.fingerprint===fingerprint &&
           old.settings===signature && Date.now()-old.created<71*60*60*1000){
         try{
           var resumed=await readUploadStatus(old.id);
@@ -1863,13 +1877,10 @@
               try{localStorage.removeItem('personalEditorLastUpload')}catch(ignore){}
               showStatusCard();
               status.textContent='Предыдущая попытка закрыта. Создаю новый проект…';
-            }else if(resumed.state==='done' && resumed.stage==='done' && !requestedResume){
-              if(!window.confirm('Этот ролик уже смонтирован. Создать НОВЫЙ проект из тех же файлов с повторной загрузкой? Предыдущий ролик останется в Telegram.')){
-                status.textContent='Предыдущий проект сохранён.';
-                refreshProjectStatus();
-                return;
-              }
-              status.textContent='Создаю новый проект из тех же файлов…';
+            }else if(resumed.stage==='done' && !requestedResume){
+              status.textContent='Ролик уже смонтирован. Нажми «Загрузить заново как новый проект», чтобы повторить монтаж с выбранными настройками.';
+              refreshProjectStatus();
+              return;
             }else{
               status.textContent='✅ Этот видеопроект уже передан на монтаж.';
               refreshProjectStatus();
