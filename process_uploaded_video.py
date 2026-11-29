@@ -459,7 +459,8 @@ def main() -> None:
                 send_text(token,owner,
                     "🧹 Исходники загружены на сервер монтажа. "
                     "Освобождаю бесплатное облачное хранилище перед экспортом.")
-            all_source_clips=list(clips)
+            all_source_clips=(sorted(set(list(clips)+[spec[0] for spec in user_inserts]),key=lambda p:p.name)
+                              if metadata.get("transport")=="yandex" else list(clips))
             if metadata.get("transport") not in ("yandex","telegram") and len(clips)>1:
                 from revision_session import collect_local_roles
                 stage("waiting_telegram","Укажи назначение дополнительных видео в чате.")

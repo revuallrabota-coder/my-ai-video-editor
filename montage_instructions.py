@@ -9,6 +9,8 @@ def clip_number(text):
     s=normalize(text)
     m=re.search(r"(?:видео|ролик|вставка|речь)\s*№?\s*(\d{1,2})\b|\b(\d{1,2})[- ]?(?:е|ой|ий|ое)?\s+(?:видео|ролик)",s)
     if m:return int(m.group(1) or m.group(2))
+    m=re.search(r"\b(?:вставка|речь|видео|ролик)\s+(один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать)\b",s)
+    if m:return ("один","два","три","четыре","пять","шесть","семь","восемь","девять","десять","одиннадцать","двенадцать").index(m.group(1))+1
     for i,stem in enumerate(ORDINALS,1):
         if re.search(r"\b"+stem+r"\w*\s+(?:видео|ролик)",s):return i
     return None
@@ -85,3 +87,10 @@ def revision_insert_plan(text, clips, existing):
         number=sum(1 for i in range(count) if i%len(targets)==n)
         replacement.append((path,anchor,length,0.,label,number))
     return [spec for spec in existing if spec[0] not in targets]+replacement
+
+
+def requested_insert_count(text):
+    s=normalize(text)
+    if re.search(r"несколько|двух.*трех|две\s+три|2\s*[-–]\s*3|три\s+(?:встав|фрагмент|кадр)",s):return 3
+    if re.search(r"\b(?:два|две|2)\s+(?:встав|фрагмент|кадр)",s):return 2
+    return 1

@@ -118,6 +118,10 @@ class MontageTests(unittest.TestCase):
         from montage_instructions import parse_direction
         self.assertEqual(parse_direction("Второе видео вставь, когда я говорю про цвет, покажи как открываю гель-лак"),(2,"insert","цвет",2.5,0.,"open_bottle"))
         self.assertEqual(parse_direction("Третье видео — продолжение речи")[1],"main")
+    def test_spoken_clip_and_count(self):
+        from montage_instructions import clip_number,requested_insert_count
+        self.assertEqual(clip_number("Вставка три вблизи"),3)
+        self.assertEqual(requested_insert_count("Сделай несколько вставок по 2–3 секунды"),3)
     def test_revision_replaces_selected_cutaways(self):
         from montage_instructions import revision_insert_plan
         a,b,c=map(Path,["a","b","c"])

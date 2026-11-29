@@ -3,7 +3,7 @@ import json
 import re
 import time
 from pathlib import Path
-from montage_instructions import parse_direction
+from montage_instructions import parse_direction, requested_insert_count, clip_number
 from bot_api_editor import call_api,send_text
 
 def keyboard(token,owner,text,rows):
@@ -26,9 +26,10 @@ def collect_local_roles(token,owner,clips,names=None):
     if len(clips)<=1:return clips,[]
     roles={1:None}
     listing="\n".join(f"{i}. {names[i-1] if names and i<=len(names) else p.name}" for i,p in enumerate(clips,1))
+    selected=2
     prompt=keyboard(token,owner,"🎞️ Исходники получены. Первое видео — основная речь.\n"+listing+
         "\nОпиши, что сделать с каждым дополнительным видео. Например: «Второе видео вставь после слов «покажу вблизи», покажи открытые флаконы». Или «Второе видео — продолжение речи».",
-        [["Второе видео — продолжение речи","Вставка 2"],["Начать монтаж","Отмена"]])
+        [[f"Настроить монтаж видео {i}"] for i in range(2,len(clips)+1)]+[["Начать монтаж","Отмена"]])
     for text in messages(token,owner,prompt["message_id"],1800):
         s=text.lower().strip()
         if s in ("отмена","/cancel"):raise ValueError("Монтаж отменён.")
@@ -41,6 +42,17 @@ def collect_local_roles(token,owner,clips,names=None):
             if not mains:send_text(token,owner,"Оставь хотя бы одно основное видео.");continue
             call_api(token,"sendMessage",{"chat_id":owner,"text":"✅ Назначение видео сохранено. Начинаю обработку.","reply_markup":'{"remove_keyboard":true}'})
             return mains,[roles[i] for i in sorted(roles) if roles[i] is not None]
+        choice=re.fullmatch(r"настроить монтаж видео\s+(\d{1,2})",s)
+        if choice:
+            selected=int(choice.group(1))
+            if not 1<=selected<=len(clips):
+                selected=2
+                send_text(token,owner,"Такого номера видео нет.")
+            else:send_text(token,owner,f"✏️ Видео №{selected}: опиши пожелания. Например «Нарежь несколько вставок с цветами гель-лаков» или «Продолжение речи».")
+            continue
+        if clip_number(text) is None and not s.startswith("/"):
+            text=f"Видео {selected}: "+text
+            s=text.lower().strip()
         m=re.fullmatch(r"(?:вставка|речь)\s+(\d{1,2})(?:\s+(.+))?",s)
         if m:
             index=int(m.group(1))
@@ -51,8 +63,11 @@ def collect_local_roles(token,owner,clips,names=None):
             continue
         index,role,anchor,length,start,visual=direction
         if not 1<=index<=len(clips):send_text(token,owner,"Такого номера видео нет.");continue
-        roles[index]=None if role=="main" else (clips[index-1],anchor,length,start,visual)
-        send_text(token,owner,f"✅ Видео №{index}: "+("продолжение речи" if role=="main" else f"вставка {length:g} сек., ориентир «{anchor}»."))
+        count=requested_insert_count(text)
+        roles[index]=None if role=="main" else (clips[index-1],anchor,length,start,visual,count)
+        pending=[i for i in range(2,len(clips)+1) if i not in roles]
+        selected=pending[0] if pending else index
+        send_text(token,owner,f"✅ Видео №{index}: "+("продолжение речи" if role=="main" else f"вставок до {count}, по {length:g} сек., ориентир «{anchor}»."))
     raise TimeoutError("Не указано назначение дополнительных видео за 30 минут.")
 
 def parse_sound_revision(text,words,duration):

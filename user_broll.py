@@ -30,7 +30,7 @@ def plan_inserts(specs,words,duration):
         t=max(0.,float(words[matches[0]][0]))
         # Multiple clips on the same anchor play in sequence, not over each other.
         for a,b,*_ in sorted(slots):
-            if t<b and t+length>a:t=b
+            if t<b and t+length>a:t=b+1 if b+1+length<=duration else b
         end=min(float(duration),t+length)
         if end-t<.5:
             missing.append(phrase);continue
