@@ -18,7 +18,7 @@ EVENT_LENGTH = {
     "pop": 0.125,    # rounded non-metallic pop on a emphasized word
     "silk": 0.245,   # soft two-step texture for elegant flowing lettering
 }
-EVENT_GAIN = {"air": 0.15, "paper": 0.12, "pop": 0.14, "silk": 0.11}
+EVENT_GAIN = {"air": 0.085, "paper": 0.065, "pop": 0.075, "silk": 0.07}
 
 
 def render_caption_sounds(
@@ -56,7 +56,7 @@ def render_caption_sounds(
             if family == "air":
                 envelope = math.sin(math.pi*p) ** 1.7
                 sweep = math.sin(2*math.pi*(430 + 600*p)*t)
-                sample = .73*smooth_noise + .27*sweep
+                sample = .94*smooth_noise + .06*sweep
             elif family == "paper":
                 # Two low-volume tactile paper brushes.
                 second = max(0.0, t-0.068)
@@ -68,7 +68,7 @@ def render_caption_sounds(
             elif family == "silk":
                 envelope = math.sin(math.pi*p) ** 1.9
                 sweep = math.sin(2*math.pi*(740 - 195*p)*t)
-                sample = .57*sweep + .43*smooth_noise
+                sample = .12*sweep + .88*smooth_noise
             else:
                 # A soft rounded bounce, not a loud notification bell.
                 envelope = (1-math.exp(-t*210))*math.exp(-t*34)
