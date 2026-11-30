@@ -122,10 +122,11 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
     words=json.loads((folder/"words.json").read_text(encoding="utf-8"))
     clean=folder/"voice.wav"
     prompt=keyboard(token,owner,"✏️ Редактирование в течение 20 минут без повторной загрузки. Можно заменить вставки, исправить субтитры, перенести фразу в начало или изменить звуковые эффекты. Например: «Перенеси фразу «точные слова из речи» в начало». Если всё нравится, нажми «Всё готово».",
-        [["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
+        [["✏️ Внести правки","Редактировать текст"],["Только субтитры","Всё готово"]])
     active_words=list(original_words) if original_words is not None else None
     intro_bounds=None
     awaiting_text=False
+    captions_only=False
     pending_words=None
     pending_cuts=None
     confirmed_cuts=[]
@@ -144,18 +145,29 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                 awaiting_text=False
                 pending_words=None
                 pending_cuts=None
-                keyboard(token,owner,"Правка текста отменена. Последний ролик сохранён.",[["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
+                keyboard(token,owner,"Правка текста отменена. Последний ролик сохранён.",[["✏️ Внести правки","Редактировать текст"],["Только субтитры","Всё готово"]])
                 continue
             if s=="✏️ внести правки":
                 send_text(token,owner,"Опиши правку: вставки, субтитры, перенос фразы в начало или звук. Для переноса укажи точные слова в кавычках.")
                 continue
             try:
-                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,review_confirmed_edit,explicit_phrase_cut
+                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,review_confirmed_edit,explicit_phrase_cut,replace_subtitles_only
                 candidate_words=active_words
                 candidate_intro=intro_bounds
                 candidate_cuts=list(confirmed_cuts)
                 structural=False
                 if active_words is not None and render_version:
+                    if s in ("только субтитры","/captions","текст без нарезки"):
+                        if len(plain_transcript(active_words))>3500:
+                            send_text(token,owner,"Текст слишком длинный для одного сообщения. Используй /fix для отдельных слов.")
+                            continue
+                        captions_only=True
+                        awaiting_text=True
+                        pending_words=None
+                        pending_cuts=None
+                        send_text(token,owner,"✅ Только субтитры. Скопируй текст ниже, исправь и отправь обратно. Голос и видео не вырезаю.")
+                        send_text(token,owner,plain_transcript(active_words))
+                        continue
                     if not awaiting_text and (s=="редактировать текст" or re.search(r"(?:редактир|исправ|поменя).*текст(?:\s|$)|(?:редактир|исправ).*субтитр",s)) and not s.startswith("/fix "):
                         if len(plain_transcript(active_words))>3500:
                             send_text(token,owner,"Длинный текст лучше исправлять командами /fix ошибка=правильно.")
@@ -163,6 +175,7 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                             send_text(token,owner,"Скопируй текст ниже и исправь его. Удалённые фразы вырежу из видео, голоса и субтитров. Исправление опечаток меняет только надписи. После проверки нажми «Применить текст». Текст показан в исходном порядке речи.")
                             send_text(token,owner,plain_transcript(active_words))
                             awaiting_text=True
+                            captions_only=False
                             pending_words=None
                             pending_cuts=None
                         continue
@@ -188,7 +201,7 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                         else:
                             pending_words=None
                             pending_cuts=None
-                            pending_words,pending_cuts=review_confirmed_edit(active_words,text,max(float(w[1]) for w in active_words)+.1)
+                            pending_words,pending_cuts=(replace_subtitles_only if captions_only else review_confirmed_edit)(active_words,text,max(float(w[1]) for w in active_words)+.1)
                             keyboard(token,owner,f"✅ Вот новый текст. Вырежу из речи и видео фрагментов: {len(pending_cuts)}. Проверь и нажми «Применить текст» либо отправь исправления ещё раз.",
                                      [["Применить текст","Отменить правку текста"]])
                             send_text(token,owner,plain_transcript(pending_words))
@@ -235,7 +248,7 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     words=json.loads((new_folder/"words.json").read_text(encoding="utf-8")) if (new_folder/"words.json").is_file() else words
                     duration,_=duration_and_audio(new_video)
                     if structural:
-                        keyboard(token,owner,"✅ Правка отправлена. Можно снова исправить текст или изменить монтаж.",[["✏️ Внести правки","Редактировать текст"],["Всё готово"]])
+                        keyboard(token,owner,"✅ Правка отправлена. Можно снова исправить текст или изменить монтаж.",[["✏️ Внести правки","Редактировать текст"],["Только субтитры","Всё готово"]])
                     if stats.get("user_insert_missing"):
                         send_text(token,owner,"⚠️ Не все вставки найдены: "+", ".join(stats["user_insert_missing"])[:300])
                     continue

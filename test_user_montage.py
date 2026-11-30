@@ -126,6 +126,22 @@ class MontageTests(unittest.TestCase):
         raw=[(.1,.4,"Девочки"),(.5,.8,"просто"),(.9,1.2,"буквально"),(1.3,1.6,"золото")]
         with self.assertRaises(ValueError):
             review_confirmed_edit(raw,"Девочки настоящее золото",2.)
+    def test_subtitles_only_accepts_full_rewrite_without_cuts(self):
+        from speech_review import replace_subtitles_only
+        raw=[(.1,.4,"что"),(.5,.8,"-то"),(.9,1.2,"неверно")]
+        words,cuts=replace_subtitles_only(raw,"что-то правильно",2.)
+        self.assertEqual(plain_transcript(words),"что-то правильно")
+        self.assertEqual(cuts,[])
+    def test_chat_subtitles_only_after_rejection(self):
+        import process_uploaded_video as p
+        raw=[(.1,.4,"что"),(.5,.8,"-то"),(.9,1.2,"неверно")]
+        def upd(i,text):
+            return {"update_id":i,"message":{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
+        updates=[upd(10,"что-то правильно"),upd(11,"Только субтитры"),upd(12,"что-то правильно"),upd(13,"Готово")]
+        with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
+            words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
+        self.assertEqual(plain_transcript(words),"что-то правильно")
+        self.assertEqual(cuts,[])
     def test_caption_correction_preserves_original_ranges(self):
         from speech_review import correct_caption_text
         raw=[(.1,.4,"гельлак"),(.5,.8,"цвет")]

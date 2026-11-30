@@ -509,3 +509,9 @@ def review_confirmed_edit(original, corrected, duration):
     if plain_transcript(words)!=" ".join(_review_tokens(corrected)):
         raise ValueError("Исправленный текст не совпал с полученным монтажным планом.")
     return words,cuts
+
+
+def replace_subtitles_only(original, corrected, duration):
+    """Replace captions without planning any cuts of the original speech."""
+    if not original:raise ValueError("Нет исходных таймкодов речи.")
+    return align_corrected_words(original,corrected,duration),[]

@@ -256,10 +256,11 @@ def wait_for_transcript_review(
     duration: float,
     delay: float,
 ) -> tuple[list[tuple[float,float,str]],float,list[tuple[float,float]]]:
-    from speech_review import explicit_phrase_cut,review_confirmed_edit
+    from speech_review import explicit_phrase_cut,review_confirmed_edit,replace_subtitles_only
     manual_cuts=[]
+    captions_only=False
     def accept_edit(original,text):
-        return review_confirmed_edit(original,text,duration)
+        return (replace_subtitles_only if captions_only else review_confirmed_edit)(original,text,duration)
     if not plain_transcript(raw_words):
         raise ValueError("Не удалось распознать речь. Попробуй другой исходник.")
     recent=call_api(token,"getUpdates",{"offset":-1,"limit":1,"timeout":0})
@@ -278,7 +279,7 @@ def wait_for_transcript_review(
     multiple=len(parts)>1
     send_text(token,chat_id,
         "📝 Проверь текст речи. Скопируй его, удали лишние слова или фразы, исправь ошибки и отправь обратно обычным сообщением. "
-        "Удалённая речь исчезнет из видео и звука, не только из субтитров. Команды не нужны. "
+        "По умолчанию удалённая речь исчезнет из видео и звука. Для замены только субтитров сначала напиши «Только субтитры», затем пришли исправленный текст. "
         +("Текст длинный: ответь на конкретную часть её исправленным текстом. Когда всё проверишь, напиши «Готово». "
            "Неисправленные части останутся без изменений." if multiple else
           "Исправленный текст сначала покажу для проверки. Когда он правильный, напиши «Готово». До этого монтаж не начнётся."))
@@ -308,6 +309,10 @@ def wait_for_transcript_review(
             lower=text.lower()
             if not text:continue
             if lower=="/cancel":raise ValueError("Монтаж отменён.")
+            if lower in ("только субтитры","/captions","текст без нарезки","текст и нарезка"):
+                captions_only=lower!="текст и нарезка"
+                send_text(token,chat_id,"✅ Только субтитры. Пришли исправленный текст. Правки текста не вырезают речь." if captions_only else "✅ Текст и нарезка. Удалённые фразы вырезаются.")
+                continue
             if lower in ("/ok","готово","всё верно","все верно"):
                 if blocked:
                     send_text(token,chat_id,"⚠️ Последняя правка ещё не принята. Исправь отмеченный фрагмент; старый текст не запускаю в монтаж.")
@@ -537,6 +542,7 @@ def main() -> None:
                 neural_voice=True
             delay=float(config.get("subtitle_delay",0.0))
             repeat_cuts=()
+            speech_basis=None
             if mode=="cuts":
                 words=None
                 if audio:
@@ -580,6 +586,7 @@ def main() -> None:
                             ". Оставляю последние варианты. Ранние дубли вырежу из видео и звука; "
                             "ниже текст без этих повторов для проверки.")
                 stage("review","📝 Текст готов. Жду проверки КАЖДОГО слова перед монтажом.")
+                speech_basis=list(words)
                 words,delay,manual_cuts=wait_for_transcript_review(token,owner,words,seconds,delay)
                 repeat_cuts=tuple(repeat_cuts)+tuple(manual_cuts)
                 if manual_cuts:send_text(token,owner,f"✂️ Вырежу из изображения и звука {len(manual_cuts)} удалённых фрагментов.")
@@ -664,6 +671,7 @@ def main() -> None:
             )
             def render_version(destination, inserts, revision_folder, *, revised_words=None, intro_bounds=None, revised_cuts=()):
                 active_words=words if revised_words is None else revised_words
+                timing_words=words if speech_basis is None else speech_basis
                 extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder, intro_bounds=intro_bounds, caption_words_override=active_words, repeat_cuts=tuple(repeat_cuts)+tuple(revised_cuts))
                 if mode in ("my_style", "reference"):
                     from reference_editor import montage_by_reference
@@ -676,7 +684,7 @@ def main() -> None:
                         filter_style=str(config.get("video_filter","none")),
                         caption_position=str(config.get("caption_position","middle")),
                         font_profile=str(config.get("font_profile","old_money")),
-                        words_override=active_words,
+                        words_override=timing_words,
                         caption_animation=animation,
                         sound_effects=sound,emoji_mode=emoji,
                         hook_position=str(config.get("hook_position","off")),
@@ -692,7 +700,7 @@ def main() -> None:
                         str(config.get("video_filter","none")),
                         str(config.get("caption_position","middle")),
                         str(config.get("font_profile","elegant")),
-                        active_words,animation,sound,emoji,
+                        timing_words,animation,sound,emoji,
                         str(config.get("hook_position","off")),
                         quality,delay,
                         **extras,
