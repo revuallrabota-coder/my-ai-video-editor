@@ -300,6 +300,31 @@ class MontageTests(unittest.TestCase):
                 self.assertEqual(rendered[0][1],rendered[1][1])
                 self.assertTrue(any(a<=1.1 and b>=1.8 for a,b in rendered[0][1]))
                 self.assertEqual(send.call_count,2)
+    def test_restore_speech_and_undo(self):
+        from revision_session import audio_revision_session
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            original=folder/"original.mp4"
+            original.write_bytes(b"x"*1200)
+            (folder/"voice.wav").write_bytes(b"x")
+            full=[(0.,.4,"это"),(.5,1.,"значит"),(1.1,1.4,"важная"),(1.5,1.8,"речь")]
+            short=full[:2]
+            (folder/"words.json").write_text(json.dumps(short))
+            rendered=[]
+            delivered=[]
+            def render(destination,plan,revision_folder,*,revised_words=None,intro_bounds=None,revised_cuts=()):
+                rendered.append((plain_transcript(revised_words),list(revised_cuts)))
+                destination.write_bytes(b"x"*1200)
+                (revision_folder/"voice.wav").write_bytes(b"x")
+                return {"user_insert_count":0}
+            def send(token,owner,path,caption):delivered.append(path)
+            requests=["Восстановить речь","Отменить правку","Всё готово"]
+            with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(requests)), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram",side_effect=send):
+                audio_revision_session("fake",123,original,folder,render_version=render,original_words=short,full_speech_words=full,initial_cuts=[(1.1,1.8)])
+            self.assertEqual(rendered,[("это значит важная речь",[])])
+            self.assertEqual(len(delivered),2)
+            self.assertEqual(delivered[-1],original)
     def test_spoken_clip_and_count(self):
         from montage_instructions import clip_number,requested_insert_count
         self.assertEqual(clip_number("Вставка три вблизи"),3)
