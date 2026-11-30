@@ -129,6 +129,8 @@ def render_result(
     filter_style: str, caption_position: str, font_profile: str,
     reviewed_words: list[tuple[float, float, str]] | None,
     caption_animation: str = "word_pop",
+    repeat_cuts: tuple[tuple[float, float], ...] = (),
+    intro_bounds: tuple[float, float] | None = None,
     sound_effects: str = "off",
     emoji_mode: str = "off",
     hook_position: str = "start",
@@ -149,6 +151,7 @@ def render_result(
                 sound_effects=sound_effects, emoji_mode=emoji_mode,
                 hook_position=hook_position, quality=quality,
                 subtitle_delay=subtitle_delay,
+                repeat_cuts=repeat_cuts, intro_bounds=intro_bounds,
                 small_font_profile="refined",
                 caption_variant="reference_soft",
                 background_style="occasional",
@@ -168,6 +171,7 @@ def render_result(
                 caption_position, font_profile, reviewed_words,
                 caption_animation, sound_effects, emoji_mode, hook_position,
                 quality, subtitle_delay,
+                repeat_cuts=repeat_cuts, intro_bounds=intro_bounds,
             )
             caption = (
                 "✅ Готово! "
@@ -402,6 +406,9 @@ def main() -> None:
                     continue
 
                 if pending_words is not None and pending_chat_id == chat_id:
+                    review_cuts = []
+                    intro_bounds = None
+                    review_warnings = []
                     if raw_text.lower() == "/ok":
                         reviewed_words = pending_words
                     elif raw_text.lower().startswith("/fix "):
@@ -414,22 +421,47 @@ def main() -> None:
                             send_text(token, chat_id, "⚠️ " + str(err))
                             continue
                     elif raw_text.lower().startswith("/text "):
-                        from speech_review import align_corrected_words
+                        from speech_review import review_plain_text
                         from telegram_editor import duration_and_audio
                         seconds, _ = duration_and_audio(original_file)
                         try:
-                            reviewed_words = align_corrected_words(
-                                pending_words, raw_text[6:].strip(), seconds
+                            reviewed_words, review_cuts = review_plain_text(
+                                pending_words, raw_text[6:].strip(), seconds,
+                                warnings=review_warnings,
                             )
                         except ValueError as err:
                             send_text(token, chat_id, "⚠️ " + str(err))
                             continue
+                    elif raw_text.lower().startswith("/cut "):
+                        from speech_review import explicit_phrase_cut
+                        try:
+                            reviewed_words, cut = explicit_phrase_cut(
+                                pending_words, raw_text[5:].strip()
+                            )
+                            review_cuts = [cut]
+                        except ValueError as err:
+                            send_text(token, chat_id, "⚠️ " + str(err))
+                            continue
+                    elif raw_text.lower().startswith("/move "):
+                        import re
+                        phrase = raw_text[6:].strip()
+                        normalize = lambda value: re.sub(r"[^\\wа-яё-]+", "", value, flags=re.IGNORECASE).lower()
+                        source_words = [normalize(word[2]) for word in pending_words]
+                        wanted = [normalize(word) for word in phrase.split() if normalize(word)]
+                        matches = [i for i in range(len(source_words)-len(wanted)+1)
+                                   if wanted and source_words[i:i+len(wanted)] == wanted]
+                        if len(matches) != 1:
+                            send_text(token, chat_id, "⚠️ Фраза не найдена или встречается несколько раз. Напиши точную уникальную фразу после /move.")
+                            continue
+                        first = matches[0]
+                        intro_bounds = (float(pending_words[first][0]), float(pending_words[first+len(wanted)-1][1]))
+                        reviewed_words = pending_words
                     else:
                         if raw_text:
                             send_text(
                                 token, chat_id,
                                 "Ответь /ok, /fix ошибка=верно или "
-                                "/text ПОЛНЫЙ ПРАВИЛЬНЫЙ ТЕКСТ"
+                                "/text ИСПРАВЛЕННЫЙ ТЕКСТ, /cut ТОЧНАЯ ФРАЗА или /move ТОЧНАЯ ФРАЗА"
                             )
                         continue
                     send_text(token, chat_id, "✅ Текст принят. Монтирую видео…")
@@ -444,7 +476,10 @@ def main() -> None:
                         sound_effects=sound_effects, emoji_mode=emoji_mode,
                         hook_position=hook_position, quality=quality,
                         subtitle_delay=subtitle_delay,
+                        repeat_cuts=tuple(review_cuts), intro_bounds=intro_bounds,
                     )
+                    if review_warnings:
+                        send_text(token, chat_id, "ℹ️ " + "\n".join(review_warnings)[:900])
                     return
 
                 media = select_video(message)
@@ -527,8 +562,10 @@ def main() -> None:
                         "Проверь слова ДО монтажа:\n"
                         "/ok — всё верно;\n"
                         "/fix ошибка=правильно — исправить отдельные слова;\n"
-                        "/text ТВОЙ ПОЛНЫЙ ТЕКСТ — заменить все слова.\n\n"
-                        "После подтверждения наложу анимацию и сделаю зум. "
+                        "/text ТВОЙ ТЕКСТ — исправить текст и удалить пропущенные фразы синхронно.\n"
+                        "/cut ТОЧНАЯ ФРАЗА — вырезать её из видео и речи.\n"
+                        "/move ТОЧНАЯ ФРАЗА — перенести её в начало вместе с видео и речью.\n\n"
+                        "Исправление слов через /fix меняет только субтитры, исходное видео и речь остаются. "
                         "При больших исправлениях таймкоды приблизительные. "
                         "На ответ даётся 15 минут."
                     )
