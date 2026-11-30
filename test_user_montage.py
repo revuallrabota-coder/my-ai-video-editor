@@ -95,7 +95,7 @@ class MontageTests(unittest.TestCase):
     def test_chat_accepts_plain_edited_text(self):
         import process_uploaded_video as p
         raw=[(.1,.4,"покажу"),(.5,.8,"лишнее"),(.9,1.2,"цвет")]
-        updates=[{"update_id":10,"message":{"message_id":5,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"покажу цвет"}}]
+        updates=[{"update_id":9,"message":{"message_id":5,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"Текст и нарезка"}},{"update_id":10,"message":{"message_id":6,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"покажу цвет"}}]
         updates.append({"update_id":11,"message":{"message_id":6,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":"Готово"}})
         with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
             words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
@@ -116,7 +116,7 @@ class MontageTests(unittest.TestCase):
         raw=[(.1,.4,"гель"),(.5,.8,"лишнее"),(.9,1.2,"цвет")]
         def upd(i,text):
             return {"update_id":i,"message":{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
-        updates=[upd(10,"совсем посторонний"),upd(11,"Готово"),upd(12,"гель цвет"),upd(13,"Готово")]
+        updates=[upd(9,"Текст и нарезка"),upd(10,"совсем посторонний"),upd(11,"Готово"),upd(12,"гель цвет"),upd(13,"Готово")]
         with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
             words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
         self.assertEqual(plain_transcript(words),"гель цвет")
@@ -139,6 +139,27 @@ class MontageTests(unittest.TestCase):
             return {"update_id":i,"message":{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
         updates=[upd(10,"что-то правильно"),upd(11,"Только субтитры"),upd(12,"что-то правильно"),upd(13,"Готово")]
         with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
+            words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
+        self.assertEqual(plain_transcript(words),"что-то правильно")
+        self.assertEqual(cuts,[])
+    def test_short_reply_does_not_replace_entire_transcript(self):
+        import process_uploaded_video as p
+        original="Мастера сами придумали идеал маникюра которому сейчас все пытаются соответствовать это значит что нужно работать"
+        raw=[(float(i),i+.5,w) for i,w in enumerate(original.split())]
+        corrected=original.replace("маникюра","покрытия")
+        def upd(i,text):
+            return {"update_id":i,"message":{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
+        updates=[upd(10,"Это значит"),upd(11,"Готово"),upd(12,corrected),upd(13,"Готово")]
+        with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},updates]):
+            words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,20.,0.)
+        self.assertEqual(plain_transcript(words),corrected)
+        self.assertEqual(cuts,[])
+    def test_default_captions_only_does_not_cut(self):
+        import process_uploaded_video as p
+        raw=[(.1,.4,"что"),(.5,.8,"-то"),(.9,1.2,"неверно")]
+        def upd(i,text):
+            return {"update_id":i,"message":{"message_id":i,"from":{"id":123},"chat":{"id":123,"type":"private"},"text":text}}
+        with patch.object(p,"send_text"),patch.object(p,"call_api",side_effect=[[],{"message_id":4},[upd(10,"что-то правильно"),upd(11,"Готово")]]):
             words,delay,cuts=p.wait_for_transcript_review("fake",123,raw,2.,0.)
         self.assertEqual(plain_transcript(words),"что-то правильно")
         self.assertEqual(cuts,[])
@@ -272,7 +293,7 @@ class MontageTests(unittest.TestCase):
                 destination.write_bytes(b"x"*1200)
                 (revision_folder/"voice.wav").write_bytes(b"x")
                 return {"user_insert_count":len(plan)}
-            requests=["Редактировать текст","гель лак цвет","гель лак цвет.","Применить текст","Убери вставку","Всё готово"]
+            requests=["Вырезать речь","гель лак цвет","гель лак цвет.","Применить текст","Убери вставку","Всё готово"]
             with patch("revision_session.keyboard",return_value={"message_id":1}), patch("revision_session.messages",return_value=iter(requests)), patch("revision_session.send_text"), patch("revision_session.call_api"), patch("telegram_editor.duration_and_audio",return_value=(5.,True)), patch("telegram_delivery.telegram_copy",side_effect=lambda src,dst:src), patch("telegram_delivery.send_video_to_telegram") as send:
                 audio_revision_session("fake",123,original,folder,render_version=render,source_clips=sources,inserts=[(sources[1],"авто",2.5,0,None)],original_words=raw)
                 self.assertEqual([r[0] for r in rendered],["гель лак цвет.","гель лак цвет."])

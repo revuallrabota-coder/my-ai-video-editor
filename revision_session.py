@@ -114,7 +114,7 @@ def revise_audio(video,clean,output,edits):
     graph=f"[0:a]aresample=48000, aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*({expression})|val(1)*({expression})'[mixed];[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,aeval=exprs='val(0)*(1-({expression}))|val(1)*(1-({expression}))'[voice];[mixed][voice]amix=inputs=2:normalize=0:duration=first[a]"
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(video),"-i",str(clean),"-filter_complex",graph,"-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",str(output)],check=True,timeout=180)
 
-def audio_revision_session(token,owner,original,folder,on_ready=None,render_version=None,source_clips=(),inserts=(),original_words=None):
+def audio_revision_session(token,owner,original,folder,on_ready=None,render_version=None,source_clips=(),inserts=(),original_words=None,full_speech_words=None,initial_cuts=()):
     """Keep only this job's local master and clean voice during a short review."""
     from telegram_editor import duration_and_audio
     from telegram_delivery import telegram_copy,send_video_to_telegram
@@ -122,17 +122,19 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
     words=json.loads((folder/"words.json").read_text(encoding="utf-8"))
     clean=folder/"voice.wav"
     prompt=keyboard(token,owner,"✏️ Редактирование в течение 20 минут без повторной загрузки. Можно заменить вставки, исправить субтитры, перенести фразу в начало или изменить звуковые эффекты. Например: «Перенеси фразу «точные слова из речи» в начало». Если всё нравится, нажми «Всё готово».",
-        [["✏️ Внести правки","Редактировать текст"],["Только субтитры","Всё готово"]])
+        [["✏️ Внести правки","Редактировать текст"],["Вырезать речь","Восстановить речь"],["Отменить правку","Всё готово"]])
     active_words=list(original_words) if original_words is not None else None
     intro_bounds=None
     awaiting_text=False
-    captions_only=False
+    captions_only=True
     pending_words=None
     pending_cuts=None
-    confirmed_cuts=[]
+    confirmed_cuts=list(initial_cuts)
     current_inserts=list(inserts)
     current_video=original
     current_clean=clean
+    current_final=original
+    history=[]
     if on_ready is not None:on_ready()
     edits=[]
     revision=0
@@ -145,19 +147,47 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                 awaiting_text=False
                 pending_words=None
                 pending_cuts=None
-                keyboard(token,owner,"Правка текста отменена. Последний ролик сохранён.",[["✏️ Внести правки","Редактировать текст"],["Только субтитры","Всё готово"]])
+                keyboard(token,owner,"Правка текста отменена. Последний ролик сохранён.",[["✏️ Внести правки","Редактировать текст"],["Вырезать речь","Восстановить речь"],["Отменить правку","Всё готово"]])
                 continue
             if s=="✏️ внести правки":
                 send_text(token,owner,"Опиши правку: вставки, субтитры, перенос фразы в начало или звук. Для переноса укажи точные слова в кавычках.")
                 continue
             try:
-                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,review_confirmed_edit,explicit_phrase_cut,replace_subtitles_only
+                from speech_review import plain_transcript,apply_word_fixes,move_phrase_bounds,review_confirmed_edit,explicit_phrase_cut,replace_subtitles_only,require_full_transcript
+                if s in ("отменить правку","отменить последнюю правку","/undo"):
+                    if not history:
+                        send_text(token,owner,"Нет предыдущей правки в этой сессии. Для возврата ручных удалений нажми «Восстановить речь».")
+                        continue
+                    previous=history[-1]
+                    prior_final=previous[-1]
+                    copy=folder/f"undo-{revision+1}.mp4"
+                    telegram=telegram_copy(prior_final,copy)
+                    send_video_to_telegram(token,owner,telegram,"🎬 Предыдущая версия восстановлена.")
+                    history.pop()
+                    (current_video,current_clean,current_inserts,active_words,intro_bounds,confirmed_cuts,words,duration,edits,current_final)=previous
+                    revision+=1
+                    awaiting_text=False;pending_words=None;pending_cuts=None
+                    continue
+                snapshot=(current_video,current_clean,list(current_inserts),list(active_words) if active_words is not None else None,intro_bounds,list(confirmed_cuts),list(words),duration,list(edits),current_final)
                 candidate_words=active_words
                 candidate_intro=intro_bounds
                 candidate_cuts=list(confirmed_cuts)
                 structural=False
                 if active_words is not None and render_version:
-                    if s in ("только субтитры","/captions","текст без нарезки"):
+                    if s in ("восстановить речь","вернуть исходную речь"):
+                        if full_speech_words is None:
+                            send_text(token,owner,"Исходный текст этого проекта недоступен.")
+                            continue
+                        candidate_words=list(full_speech_words)
+                        candidate_cuts=[]
+                        candidate_intro=None
+                        structural=True
+                    elif s in ("вырезать речь","текст и нарезка"):
+                        captions_only=False;awaiting_text=True;pending_words=None;pending_cuts=None
+                        send_text(token,owner,"✂️ Режим нарезки. Пришли полный текст без лишних фраз либо /cut точная фраза. Перед рендером подтверди изменения.")
+                        if len(plain_transcript(active_words))<=3500:send_text(token,owner,plain_transcript(active_words))
+                        continue
+                    elif s in ("субтитры","только субтитры","/captions","текст без нарезки","редактировать текст"):
                         if len(plain_transcript(active_words))>3500:
                             send_text(token,owner,"Текст слишком длинный для одного сообщения. Используй /fix для отдельных слов.")
                             continue
@@ -168,27 +198,27 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                         send_text(token,owner,"✅ Только субтитры. Скопируй текст ниже, исправь и отправь обратно. Голос и видео не вырезаю.")
                         send_text(token,owner,plain_transcript(active_words))
                         continue
-                    if not awaiting_text and (s=="редактировать текст" or re.search(r"(?:редактир|исправ|поменя).*текст(?:\s|$)|(?:редактир|исправ).*субтитр",s)) and not s.startswith("/fix "):
+                    elif not awaiting_text and re.search(r"(?:редактир|исправ|поменя).*текст(?:\s|$)|(?:редактир|исправ).*субтитр",s) and not s.startswith("/fix "):
                         if len(plain_transcript(active_words))>3500:
                             send_text(token,owner,"Длинный текст лучше исправлять командами /fix ошибка=правильно.")
                         else:
-                            send_text(token,owner,"Скопируй текст ниже и исправь его. Удалённые фразы вырежу из видео, голоса и субтитров. Исправление опечаток меняет только надписи. После проверки нажми «Применить текст». Текст показан в исходном порядке речи.")
+                            send_text(token,owner,"Скопируй текст ниже и исправь его. Меняю только субтитры. После проверки нажми «Применить текст».")
                             send_text(token,owner,plain_transcript(active_words))
                             awaiting_text=True
-                            captions_only=False
+                            captions_only=True
                             pending_words=None
                             pending_cuts=None
                         continue
-                    if s.startswith("/cut "):
-                        candidate_words,cut=explicit_phrase_cut(active_words,text[5:])
-                        candidate_cuts.append(cut)
-                        if candidate_intro and cut[0]<candidate_intro[1] and cut[1]>candidate_intro[0]:
-                            candidate_intro=None
-                        structural=True
+                    elif s.startswith("/cut "):
+                        pending_words,cut=explicit_phrase_cut(active_words,text[5:])
+                        pending_cuts=[cut];awaiting_text=True;captions_only=False
+                        keyboard(token,owner,"✂️ Удалю указанную речь и видео. Подтверди «Применить текст».", [["Применить текст","Отменить правку текста"]])
+                        continue
                     elif s.startswith("/fix "):
                         candidate_words=apply_word_fixes(active_words,text[5:])
                         structural=True
-                    elif awaiting_text:
+                    elif awaiting_text or (len(text.split())>=12 and len(text.split())>=len(active_words)*.55 and not s.startswith("/") and not re.search(r"^(?:убери|удали|перенеси|замени|сделай|добавь|исправь)\b",s)):
+                        if not awaiting_text:captions_only=True;awaiting_text=True
                         if s in ("применить текст","готово","всё готово","все готово"):
                             if pending_words is None:
                                 send_text(token,owner,"Сначала пришли исправленный текст.")
@@ -201,6 +231,7 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                         else:
                             pending_words=None
                             pending_cuts=None
+                            require_full_transcript(active_words,text)
                             pending_words,pending_cuts=(replace_subtitles_only if captions_only else review_confirmed_edit)(active_words,text,max(float(w[1]) for w in active_words)+.1)
                             keyboard(token,owner,f"✅ Вот новый текст. Вырежу из речи и видео фрагментов: {len(pending_cuts)}. Проверь и нажми «Применить текст» либо отправь исправления ещё раз.",
                                      [["Применить текст","Отменить правку текста"]])
@@ -239,6 +270,8 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     copy=new_folder/"telegram.mp4"
                     telegram=telegram_copy(final,copy)
                     send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Вставки из исходников: "+str(stats.get("user_insert_count",0)))
+                    history.append(snapshot)
+                    current_final=final
                     current_video,current_clean,current_inserts=new_video,new_clean,plan
                     active_words,intro_bounds=candidate_words,candidate_intro
                     confirmed_cuts=candidate_cuts
@@ -248,13 +281,13 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                     words=json.loads((new_folder/"words.json").read_text(encoding="utf-8")) if (new_folder/"words.json").is_file() else words
                     duration,_=duration_and_audio(new_video)
                     if structural:
-                        keyboard(token,owner,"✅ Правка отправлена. Можно снова исправить текст или изменить монтаж.",[["✏️ Внести правки","Редактировать текст"],["Только субтитры","Всё готово"]])
+                        keyboard(token,owner,"✅ Правка отправлена. Можно снова исправить текст или изменить монтаж.",[["✏️ Внести правки","Редактировать текст"],["Вырезать речь","Восстановить речь"],["Отменить правку","Всё готово"]])
                     if stats.get("user_insert_missing"):
                         send_text(token,owner,"⚠️ Не все вставки найдены: "+", ".join(stats["user_insert_missing"])[:300])
                     continue
                 edit=parse_sound_revision(text,words,duration)
                 if edit is None:
-                    send_text(token,owner,"Доступны правки видеовставок, звука, текста субтитров и перенос фразы в начало. Укажи точную фразу.")
+                    send_text(token,owner,"Для исправления надписей нажми «Редактировать текст». Для удаления речи — «Вырезать речь». Чтобы вернуть удалённое — «Восстановить речь».")
                     continue
                 candidate=edits+[edit]
                 # Limit resources and expression size in a single job.
@@ -266,8 +299,10 @@ def audio_revision_session(token,owner,original,folder,on_ready=None,render_vers
                 revise_audio(current_video,current_clean,revised,candidate)
                 telegram=telegram_copy(revised,copy)
                 send_video_to_telegram(token,owner,telegram,"🎬 Reels · правка "+str(revision)+". Видеоряд сохранён; звуковые акценты изменены.")
+                history.append(snapshot)
+                current_final=revised
                 edits=candidate
-                revised.unlink(missing_ok=True);copy.unlink(missing_ok=True)
+                if copy!=revised:copy.unlink(missing_ok=True)
             except Exception as exc:
                 send_text(token,owner,str(exc)[:180] if isinstance(exc,ValueError) else "Не удалось отправить правку. Предыдущая версия не изменена.")
     finally:

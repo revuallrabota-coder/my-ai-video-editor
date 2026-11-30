@@ -515,3 +515,13 @@ def replace_subtitles_only(original, corrected, duration):
     """Replace captions without planning any cuts of the original speech."""
     if not original:raise ValueError("Нет исходных таймкодов речи.")
     return align_corrected_words(original,corrected,duration),[]
+
+
+def require_full_transcript(original, corrected):
+    """Do not treat a short reply as a complete replacement of a long script."""
+    before=len(plain_transcript(original).split())
+    after=len(corrected.split())
+    if not after:
+        raise ValueError("Пришли полный исправленный текст.")
+    if before>=12 and after<max(8,before*.55):
+        raise ValueError("Сообщение слишком короткое для замены всего текста. Пришли полный текст. Для удаления конкретной речи используй отдельную команду.")

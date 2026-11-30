@@ -256,10 +256,11 @@ def wait_for_transcript_review(
     duration: float,
     delay: float,
 ) -> tuple[list[tuple[float,float,str]],float,list[tuple[float,float]]]:
-    from speech_review import explicit_phrase_cut,review_confirmed_edit,replace_subtitles_only
+    from speech_review import explicit_phrase_cut,review_confirmed_edit,replace_subtitles_only,require_full_transcript
     manual_cuts=[]
-    captions_only=False
+    captions_only=True
     def accept_edit(original,text):
+        require_full_transcript(original,text)
         return (replace_subtitles_only if captions_only else review_confirmed_edit)(original,text,duration)
     if not plain_transcript(raw_words):
         raise ValueError("Не удалось распознать речь. Попробуй другой исходник.")
@@ -278,13 +279,14 @@ def wait_for_transcript_review(
     if current:parts.append(current)
     multiple=len(parts)>1
     send_text(token,chat_id,
-        "📝 Проверь текст речи. Скопируй его, удали лишние слова или фразы, исправь ошибки и отправь обратно обычным сообщением. "
-        "По умолчанию удалённая речь исчезнет из видео и звука. Для замены только субтитров сначала напиши «Только субтитры», затем пришли исправленный текст. "
+        "📝 Проверь текст речи. Скопируй его, исправь ошибки и отправь целиком обычным сообщением. По умолчанию меняются только субтитры; речь не вырезаю из-за правок текста. "
+        "Для намеренной нарезки сначала напиши «Текст и нарезка» либо /cut точная фраза, затем проверь результат перед «Готово». "
         +("Текст длинный: ответь на конкретную часть её исправленным текстом. Когда всё проверишь, напиши «Готово». "
            "Неисправленные части останутся без изменений." if multiple else
           "Исправленный текст сначала покажу для проверки. Когда он правильный, напиши «Готово». До этого монтаж не начнётся."))
     part_ids={}
     edited={}
+    initial_words=list(raw_words)
     accepted_words=list(raw_words)
     accepted_cuts=[]
     blocked=set()
@@ -309,7 +311,15 @@ def wait_for_transcript_review(
             lower=text.lower()
             if not text:continue
             if lower=="/cancel":raise ValueError("Монтаж отменён.")
-            if lower in ("только субтитры","/captions","текст без нарезки","текст и нарезка"):
+            if lower in ("восстановить речь","вернуть исходный текст"):
+                accepted_words=list(initial_words)
+                raw_words=list(initial_words)
+                manual_cuts=[];accepted_cuts=[];edited.clear();blocked.clear()
+                captions_only=True
+                send_text(token,chat_id,"✅ Отменены ручные удаления и правки текста. Можно снова исправить субтитры.")
+                for part in parts:send_text(token,chat_id,plain_transcript(part))
+                continue
+            if lower in ("субтитры","редактировать текст","только субтитры","/captions","текст без нарезки","текст и нарезка"):
                 captions_only=lower!="текст и нарезка"
                 send_text(token,chat_id,"✅ Только субтитры. Пришли исправленный текст. Правки текста не вырезают речь." if captions_only else "✅ Текст и нарезка. Удалённые фразы вырезаются.")
                 continue
@@ -369,7 +379,7 @@ def wait_for_transcript_review(
                 corrected,cuts=accept_edit(raw_words,text)
                 accepted_words,accepted_cuts=corrected,cuts
                 blocked.discard(0)
-                send_text(token,chat_id,f"✅ Сохранён последний вариант текста. Вырежу из видео и голоса фрагментов: {len(manual_cuts)+len(cuts)}. Монтаж начнётся только после «Готово».")
+                send_text(token,chat_id,f"✅ Сохранён последний вариант текста. Режим: {'только субтитры' if captions_only else 'текст и нарезка'}. Ручных удалений речи: {len(manual_cuts)+len(cuts)}. Монтаж начнётся только после «Готово».")
                 send_text(token,chat_id,plain_transcript(accepted_words))
             except ValueError as exc:
                 blocked.add(0)
@@ -542,6 +552,8 @@ def main() -> None:
                 neural_voice=True
             delay=float(config.get("subtitle_delay",0.0))
             repeat_cuts=()
+            manual_cuts=[]
+            automatic_cuts=()
             speech_basis=None
             if mode=="cuts":
                 words=None
@@ -588,7 +600,8 @@ def main() -> None:
                 stage("review","📝 Текст готов. Жду проверки КАЖДОГО слова перед монтажом.")
                 speech_basis=list(words)
                 words,delay,manual_cuts=wait_for_transcript_review(token,owner,words,seconds,delay)
-                repeat_cuts=tuple(repeat_cuts)+tuple(manual_cuts)
+                automatic_cuts=tuple(repeat_cuts)
+                repeat_cuts=automatic_cuts+tuple(manual_cuts)
                 if manual_cuts:send_text(token,owner,f"✂️ Вырежу из изображения и звука {len(manual_cuts)} удалённых фрагментов.")
                 stage("planning","🧠 Подбираю смысловые вставки по тексту.")
                 # Explain WHY an illustration appears, never hide arbitrary
@@ -672,7 +685,7 @@ def main() -> None:
             def render_version(destination, inserts, revision_folder, *, revised_words=None, intro_bounds=None, revised_cuts=()):
                 active_words=words if revised_words is None else revised_words
                 timing_words=words if speech_basis is None else speech_basis
-                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder, intro_bounds=intro_bounds, caption_words_override=active_words, repeat_cuts=tuple(repeat_cuts)+tuple(revised_cuts))
+                extras=dict(caption_extras, user_inserts=tuple(inserts), revision_dir=revision_folder, intro_bounds=intro_bounds, caption_words_override=active_words, repeat_cuts=(tuple(repeat_cuts) if speech_basis is None else automatic_cuts)+tuple(revised_cuts))
                 if mode in ("my_style", "reference"):
                     from reference_editor import montage_by_reference
                     stats=montage_by_reference(
@@ -706,7 +719,7 @@ def main() -> None:
                         **extras,
                     )
                 return stats
-            stats=render_version(out,user_inserts,root/"revision")
+            stats=render_version(out,user_inserts,root/"revision",revised_cuts=manual_cuts)
             if str(stats.get("filter_applied","none"))!=str(
                 config.get("video_filter","none")
             ):
@@ -849,7 +862,7 @@ def main() -> None:
             if sent and (root/"revision"/"voice.wav").is_file():
                 try:
                     from revision_session import audio_revision_session
-                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки монтажа доступны: открой чат бота и напиши пожелание."), render_version=render_version, source_clips=all_source_clips, inserts=user_inserts, original_words=words)
+                    audio_revision_session(token,owner,out,root/"revision",on_ready=lambda:stage("done","Правки монтажа доступны: открой чат бота и напиши пожелание."), render_version=render_version, source_clips=all_source_clips, inserts=user_inserts, original_words=words, full_speech_words=speech_basis, initial_cuts=manual_cuts)
                 except Exception:
                     LOG.exception("Optional revision session ended; original result remains sent.")
                 finally:
