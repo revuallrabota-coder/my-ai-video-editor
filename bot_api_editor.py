@@ -445,7 +445,7 @@ def main() -> None:
                     elif raw_text.lower().startswith("/move "):
                         import re
                         phrase = raw_text[6:].strip()
-                        normalize = lambda value: re.sub(r"[^\\wа-яё-]+", "", value, flags=re.IGNORECASE).lower()
+                        normalize = lambda value: re.sub(r"[^\wа-яё-]+", "", value, flags=re.IGNORECASE).lower()
                         source_words = [normalize(word[2]) for word in pending_words]
                         wanted = [normalize(word) for word in phrase.split() if normalize(word)]
                         matches = [i for i in range(len(source_words)-len(wanted)+1)
